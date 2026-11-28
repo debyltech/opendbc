@@ -356,3 +356,66 @@ class TestCoopBraking(unittest.TestCase):
     self.step(brake=True)
     self.step()
     self.assertFalse(self.eng.cruiseEnabled or self.eng.enableLongControl or self.eng.coop_brake_paused)
+
+
+class TestCoopLaunch(unittest.TestCase):
+  """Co-op braking from a stop: engage with the brake held at a standstill, lift off to go."""
+
+  def make(self, double_pull=False):
+    self.eng = PreAPEngagement(double_pull_enabled=double_pull, double_pull_window_ms=750)
+    self.t, self._prev = 1000, 0
+
+  def step(self, buttons=0, brake=True, v=0.0, launch=True, dt=10, units="MPH"):
+    self.t += dt
+    main_edge = buttons == 2 and self._prev != 2
+    self.eng.process_buttons(cruise_buttons=buttons, prev_cruise_buttons=self._prev, curr_time_ms=self.t, v_ego=v,
+                             speed_units=units, use_pedal=True, pedal_long_allowed=True, long_control_allowed=True,
+                             real_brake_pressed=brake, a_ego=0.0, coop_launch=launch and main_edge and brake)
+    self._prev = buttons
+
+  def pull(self, **kw):
+    self.step(buttons=2, **kw)
+    self.step(**kw)
+
+  def test_engage_at_a_stop_arms_and_lifting_off_goes_at_25_mph(self):
+    self.make()
+    self.pull()
+    self.assertTrue(self.eng.coop_brake_paused and self.eng.cruiseEnabled)
+    self.assertFalse(self.eng.enableLongControl)  # no gas while the brake is held
+    self.assertAlmostEqual(self.eng.pedal_speed_kph, 25 * 1.609344, places=3)
+    self.step(brake=False)
+    self.assertTrue(self.eng.enableLongControl)
+    self.assertAlmostEqual(self.eng.pedal_speed_kph, 25 * 1.609344, places=3)
+
+  def test_the_last_set_speed_this_drive_is_reused(self):
+    self.make()
+    self.pull(brake=False, v=20.0, launch=False)  # engaged while moving at 45 mph
+    self.assertTrue(self.eng.enableLongControl)
+    set_kph = self.eng.pedal_speed_kph
+    self.step(buttons=1, brake=False, v=20.0, dt=1000)  # cancel
+    self.step(brake=False, v=0.0)
+    self.pull(dt=1000)
+    self.assertTrue(self.eng.coop_brake_paused)
+    self.assertEqual(self.eng.pedal_speed_kph, set_kph)
+
+  def test_the_stalk_sets_the_max_speed_before_lifting_off(self):
+    self.make()
+    self.pull()
+    before = self.eng.pedal_speed_kph
+    self.step(buttons=16, dt=1000)  # first detent up: +1 mph
+    self.step()
+    self.assertAlmostEqual(self.eng.pedal_speed_kph, before + 1.609344, places=3)
+
+  def test_toggle_off_stays_lateral_only(self):
+    self.make()
+    self.pull(launch=False)
+    self.assertFalse(self.eng.coop_brake_paused)
+    self.step(brake=False)
+    self.assertFalse(self.eng.enableLongControl)
+
+  def test_double_pull_arms_only_on_the_second_pull(self):
+    self.make(double_pull=True)
+    self.pull()
+    self.assertFalse(self.eng.coop_brake_paused)  # first pull: lateral only
+    self.pull(dt=200)
+    self.assertTrue(self.eng.coop_brake_paused)

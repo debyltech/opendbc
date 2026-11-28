@@ -9,10 +9,13 @@
 #   relaxed(2)    → gentle, minimal push
 ACCEL_PREAP_BP = [0.0, 1.3, 7.5, 15.0, 25.0, 30.0, 40.0]  # m/s
 #                  0    3    17    33    56    67    90  mph
+# Below 33 mph the old 0.3-0.7 m/s² ceilings made launches crawl: the model asks a median 1.1-1.6 (peak
+# ~2.2) pulling away from a stop and the driver's own launches run 1.0-2.1 (2026-11-28). The VDAS jerk
+# limit (1 m/s³) and the engage grace ease it in.
 ACCEL_PREAP_PROFILES = {
-  0: [0.3, 0.8, 1.1, 1.0, 0.85, 0.7, 0.6],  # aggressive
-  1: [0.3, 0.7, 1.0, 0.9, 0.8, 0.6, 0.5],  # standard
-  2: [0.3, 0.6, 0.9, 0.8, 0.7, 0.5, 0.45],  # relaxed (former standard values)
+  0: [1.8, 1.9, 1.5, 1.0, 0.85, 0.7, 0.6],  # aggressive
+  1: [1.5, 1.6, 1.3, 0.9, 0.8, 0.6, 0.5],  # standard
+  2: [1.2, 1.3, 1.1, 0.8, 0.7, 0.5, 0.45],  # relaxed
 }
 
 # When following a lead car, cap positive accel to these values regardless

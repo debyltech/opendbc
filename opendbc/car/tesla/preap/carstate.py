@@ -5,7 +5,8 @@ import time
 from opendbc.can import CANParser
 from opendbc.car import Bus, structs
 from opendbc.car.common.conversions import Conversions as CV
-from opendbc.car.tesla.values import DBC, CANBUS, GEAR_MAP, STEER_THRESHOLD
+from opendbc.car.tesla.values import DBC, CANBUS, GEAR_MAP, STEER_THRESHOLD, CruiseButtons
+from opendbc.car.tesla.preap.engagement import COOP_LAUNCH_MAX_SPEED
 from opendbc.car.tesla.preap.nap_conf import nap_conf, PEDAL_DI_PRESSED
 
 # Pre-AP door signal names from GTW_carState
@@ -78,7 +79,8 @@ def update_preap(cs, can_parsers):
   elif speed_units == "MPH":
     ret.vEgoCluster = digital_speed * CV.MPH_TO_MS
 
-  if cs.enableLongControl and nap_conf.use_pedal:
+  # A co-op pause keeps showing (and planning to) the set speed it resumes to.
+  if (cs.enableLongControl or cs.engagement.coop_brake_paused) and nap_conf.use_pedal:
     ret.cruiseState.speed = cs.pedal_speed_kph * CV.KPH_TO_MS
   elif speed_units is not None:
     ret.cruiseState.speed = max(ret.vEgoCluster, 1e-3)
@@ -119,11 +121,14 @@ def update_preap(cs, can_parsers):
   # Co-op braking: only read the params on the press frame, while pedal long is still engaged.
   coop_brake = (cs.real_brake_pressed and cs.engagement.enableLongControl
                 and getattr(cs, 'coop_brake_window', False) and nap_conf.coop_braking)
+  coop_launch = (cs.real_brake_pressed and ret.vEgo < COOP_LAUNCH_MAX_SPEED
+                 and cs.cruise_buttons == CruiseButtons.MAIN and cs.prev_cruise_buttons != CruiseButtons.MAIN
+                 and nap_conf.coop_braking)
   button_events = cs.engagement.process_buttons(
     cs.cruise_buttons, cs.prev_cruise_buttons, curr_time_ms,
     ret.vEgo, cs.speed_units, use_pedal, pedal_long_allowed,
     long_control_allowed, cs.real_brake_pressed, cs.di_cruise_state,
-    coop_brake=coop_brake, a_ego=ret.aEgo)
+    coop_brake=coop_brake, a_ego=ret.aEgo, coop_launch=coop_launch)
   # Suppress brakePressed so generic brake-disengage path doesn't kill lateral
   ret.brakePressed = False
   ret.buttonEvents = button_events

@@ -60,16 +60,27 @@ class TestFeedforwardDominantGains(unittest.TestCase):
 
 
 class TestAccelProfiles(unittest.TestCase):
-  """Verify ACCEL_PREAP_PROFILES standstill values per personality."""
+  """Launch ceilings: brisk enough not to crawl, well short of flooring it, ordered by personality."""
 
-  def test_aggressive_standstill(self):
-    self.assertAlmostEqual(ACCEL_PREAP_PROFILES[0][0], 0.3)
+  def test_launch_ceiling_is_brisk_but_not_floored(self):
+    for p in (0, 1, 2):
+      launch = ACCEL_PREAP_PROFILES[p][:3]  # 0-17 mph
+      self.assertGreaterEqual(min(launch), 1.0)
+      self.assertLessEqual(max(launch), 2.0)
 
-  def test_standard_standstill(self):
-    self.assertAlmostEqual(ACCEL_PREAP_PROFILES[1][0], 0.3)
+  def test_personalities_stay_ordered(self):
+    for agg, std, rel in zip(ACCEL_PREAP_PROFILES[0], ACCEL_PREAP_PROFILES[1], ACCEL_PREAP_PROFILES[2], strict=True):
+      self.assertGreaterEqual(agg, std)
+      self.assertGreaterEqual(std, rel)
 
-  def test_relaxed_standstill(self):
-    self.assertAlmostEqual(ACCEL_PREAP_PROFILES[2][0], 0.3)
+  def test_a_launch_request_eases_in_at_the_jerk_limit(self):
+    from opendbc.car.tesla.preap.virtual_das import JerkLimiter
+    from opendbc.car.tesla.preap.constants import VDAS_ACCEL_JERK_MAX
+    limiter = JerkLimiter(dt=0.02)
+    out = [limiter.update(ACCEL_PREAP_PROFILES[1][0]) for _ in range(100)]
+    steps = [b - a for a, b in zip([0.0] + out[:-1], out, strict=True)]
+    self.assertLessEqual(max(steps), VDAS_ACCEL_JERK_MAX * 0.02 + 1e-9)  # no step: eases on
+    self.assertAlmostEqual(out[-1], ACCEL_PREAP_PROFILES[1][0], places=3)  # reaches the launch accel within 2 s
 
   def test_profiles_have_correct_length(self):
     for p in (0, 1, 2):

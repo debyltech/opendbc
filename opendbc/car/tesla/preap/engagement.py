@@ -14,6 +14,10 @@ SPOOF_ECHO_WINDOW_MS = 300
 COOP_BRAKE_PANIC_ACCEL = -4.5  # m/s^2; harder than this is a real override (logged co-op stops peak at -3.5)
 COOP_BRAKE_MOVING_TIMEOUT_MS = 20000  # brake held this long while moving: a real override
 COOP_BRAKE_MOVING_SPEED = 2.0  # m/s
+# Launch from a stop: the stalk engage with the brake held at a standstill arms the same pause, at the
+# last set speed this drive (or 25 mph); the stalk adjusts it before lifting off.
+COOP_LAUNCH_MAX_SPEED = 0.3  # m/s
+COOP_LAUNCH_DEFAULT_MPH = 25
 
 
 class PreAPEngagement:
@@ -46,6 +50,7 @@ class PreAPEngagement:
     self.coop_brake_paused = False
     self.coop_brake_moving_ms = 0
     self.prev_time_ms = 0
+    self.last_set_kph = 0.0
 
   def _drop_longitudinal_keep_lateral(self):
     was_long_active = self.enableLongControl
@@ -85,8 +90,9 @@ class PreAPEngagement:
   def process_buttons(self, cruise_buttons, prev_cruise_buttons, curr_time_ms,
                       v_ego, speed_units, use_pedal, pedal_long_allowed,
                       long_control_allowed, real_brake_pressed, di_cruise_state="OFF",
-                      coop_brake=False, a_ego=0.0):
-    """coop_brake: the toggle is on, Experimental is on and openpilot was slowing; read on the press frame."""
+                      coop_brake=False, a_ego=0.0, coop_launch=False):
+    """coop_brake: the toggle is on, Experimental is on and openpilot was slowing; read on the press frame.
+    coop_launch: the same toggle, with a stalk engage while braking at a standstill."""
     button_events = []
     long_control_allowed = long_control_allowed and (not use_pedal or not real_brake_pressed)
 
@@ -121,6 +127,15 @@ class PreAPEngagement:
             self.preap_cc_engage_needed = True
             self.preap_last_cc_spoof_ms = curr_time_ms
 
+    # The engage above went lateral-only because the brake is held at a stop: arm the co-op pause.
+    if (coop_launch and use_pedal and pedal_long_allowed and real_brake_pressed and self.cruiseEnabled
+        and self.enableJustCC and not self.enableLongControl and not self.pending_enable and not self.pedal_unavailable):
+      speed_uom_kph = CV.MPH_TO_KPH if speed_units == "MPH" else 1.0
+      self.pedal_speed_kph = self.last_set_kph or round(COOP_LAUNCH_DEFAULT_MPH * CV.MPH_TO_KPH / speed_uom_kph) * speed_uom_kph
+      self.coop_brake_paused = True
+      self.coop_brake_moving_ms = 0
+      carlog.debug("STALK engage at a stop with the brake held — co-op launch armed at %.1f kph", self.pedal_speed_kph)
+
     if cruise_buttons != prev_cruise_buttons:
       be = self._make_button_event(cruise_buttons, prev_cruise_buttons, curr_time_ms,
                                    v_ego, speed_units, use_pedal)
@@ -152,6 +167,8 @@ class PreAPEngagement:
       self.coop_brake_paused = False
     self.preap_brake_pressed_prev = real_brake_pressed
     self.prev_time_ms = curr_time_ms
+    if self.enableLongControl and self.pedal_speed_kph > 0:
+      self.last_set_kph = self.pedal_speed_kph
 
     return button_events
 
@@ -282,7 +299,7 @@ class PreAPEngagement:
         # No-pedal: the DI handles speed adjust natively from the driver's
         # direct stalk message — NAP stays out. Only mutate our target when
         # we own longitudinal (pedal mode, long active).
-        if use_pedal and self.enableLongControl:
+        if use_pedal and (self.enableLongControl or self.coop_brake_paused):
           speed_uom_kph = CV.MPH_TO_KPH if speed_units == "MPH" else 1.0
           actual_kph = int(v_ego * CV.MS_TO_KPH / speed_uom_kph + 0.5) * speed_uom_kph
           if state == CruiseButtons.RES_ACCEL:
@@ -295,7 +312,7 @@ class PreAPEngagement:
       be.type = ButtonType.decelCruise
       if be.pressed:
         self.last_stalk_non_cancel_ms = curr_time_ms
-        if use_pedal and self.enableLongControl:
+        if use_pedal and (self.enableLongControl or self.coop_brake_paused):
           speed_uom_kph = CV.MPH_TO_KPH if speed_units == "MPH" else 1.0
           if state == CruiseButtons.DECEL_SET:
             self.pedal_speed_kph -= speed_uom_kph
