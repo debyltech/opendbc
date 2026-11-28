@@ -1,7 +1,8 @@
 import pytest
 
 from opendbc.car.tesla.preap import coop_steering
-from opendbc.car.tesla.preap.coop_steering import BLEND_IN_TIME, DT, ENTRY_TIME, RELEASE_TIME, TORQUE_FULL, CoopSteering
+from opendbc.car.tesla.preap.coop_steering import (BLEND_IN_TIME, DT, ENTRY_TIME, HELP_ENTRY_TIME, HELP_MAX_SPEED, RATE_LEAD_MAX,
+                                                     RATE_LEAD_TIME, RELEASE_TIME, TORQUE_FULL, CoopSteering)
 
 SPEED = 15.0  # m/s
 
@@ -36,9 +37,24 @@ def test_toggle_waits_for_the_next_engage():
 
 
 def test_hands_resisting_an_openpilot_turn_do_not_enter():
+  for speed in (5.0, SPEED):
+    coop = engaged_coop()
+    out, _ = run(coop, 200, model=10.0, torque=-1.8, rate=20.0, speed=speed)  # wheel turning +20 deg/s, hands holding it back
+    assert out == 10.0 and coop.blend == 0.0
+
+
+def test_pushing_with_a_turning_wheel_enters_only_at_low_speed_after_a_firm_push():
   coop = engaged_coop()
-  out, _ = run(coop, 200, model=10.0, torque=1.8, rate=20.0)  # wheel turning 20 deg/s
-  assert out == 10.0 and coop.blend == 0.0
+  run(coop, int(HELP_ENTRY_TIME / DT) - 2, model=10.0, torque=1.8, rate=20.0, speed=5.0)
+  assert coop.blend == 0.0  # not yet: the turn-assist entry needs the push held longer
+  run(coop, 20, model=10.0, torque=1.8, rate=20.0, speed=5.0)
+  assert coop.blend > 0.0
+  fast = engaged_coop()
+  run(fast, 200, model=10.0, torque=1.8, rate=20.0, speed=HELP_MAX_SPEED + 1.0)
+  assert fast.blend == 0.0  # at speed the model's own turns stay the model's
+  light = engaged_coop()
+  run(light, 200, model=10.0, torque=1.2, rate=20.0, speed=5.0)
+  assert light.blend == 0.0  # light hands riding along with the model's turn are not a push
 
 
 def test_a_spike_shorter_than_the_entry_time_is_ignored():
@@ -50,8 +66,26 @@ def test_a_spike_shorter_than_the_entry_time_is_ignored():
 
 def test_no_entry_below_the_minimum_speed():
   coop = engaged_coop()
-  out, _ = run(coop, 50, model=2.0, angle=0.0, torque=1.8, speed=3.0)
+  out, _ = run(coop, 50, model=2.0, angle=0.0, torque=1.8, speed=0.5)
   assert out == 2.0
+
+
+def test_a_still_wheel_push_enters_at_intersection_speed():
+  coop = engaged_coop()
+  run(coop, 20, model=0.0, angle=0.0, torque=1.8, speed=4.0)
+  assert coop.blend > 0.0
+
+
+def test_a_fast_turn_leads_by_the_wheel_rate():
+  coop = engaged_coop()
+  run(coop, 60, torque=TORQUE_FULL)  # engaged from a still wheel, full blend
+  angle = 0.0
+  for _ in range(30):  # driver keeps turning at 40 deg/s with a full push
+    out = coop.update(-50.0, angle, TORQUE_FULL, SPEED, True, True)
+    ahead = out - angle
+    angle += 40.0 * DT
+  torque_lead = coop_steering.LEAD_DEG_PER_NM * (TORQUE_FULL - coop_steering.TORQUE_ON)
+  assert ahead == pytest.approx(torque_lead + min(40.0 * RATE_LEAD_TIME, RATE_LEAD_MAX), abs=0.5)
 
 
 def test_a_nudge_on_a_straight_follows_the_wheel_without_a_step():

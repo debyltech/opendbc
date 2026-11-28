@@ -1,8 +1,9 @@
 """Software co-op steering for pre-AP angle control.
 
 The 2012 rack has no co-op mode (DAS_steeringControlType 2 is RESERVED), so a light push is read from the torsion-bar
-torque instead: once the driver holds it from a nearly still wheel, the angle target follows the wheel plus a small lead
-in the push direction, and hands back to the model over about a second after release. A hard push is unchanged: the rack
+torque instead: once the driver holds it from a nearly still wheel (or, under 25 mph, pushes harder the way the wheel is
+already turning), the angle target follows the wheel plus a lead in the push direction (from the torque, and from the
+wheel's rate while it turns that way), and hands back to the model over about a second after release. A hard push is unchanged: the rack
 drops angle control itself (EPAS_eacErrorCode 3, observed at 3.2-5 Nm) and openpilot disengages. The result still goes
 through apply_steer_angle_limits_vm, so the panda's angle limits are untouched.
 
@@ -19,13 +20,23 @@ TORQUE_ON = 1.0  # Nm held to enter; same as STEER_THRESHOLD, so only while open
 TORQUE_FULL = 2.0  # Nm for a full follow, well under the rack's ~3.2 Nm abort
 TORQUE_OFF = 0.5  # Nm; below it the blend decays back to the model
 ENTRY_TIME = 0.1  # s held above TORQUE_ON (EPAS torque updates at 25 Hz)
-STILL_RATE = 5.0  # deg/s; entry only from a nearly still wheel
-MIN_SPEED = 6.7  # m/s (15 mph)
+STILL_RATE = 5.0  # deg/s; entry from a nearly still wheel
+# 15 mph kept co-op out of every intersection turn: on 2026-11-28 13 of 32 pushes and 4 of 6 disengages were below it.
+MIN_SPEED = 1.0  # m/s
+# Turn assist: entry while the wheel is already turning the way the driver pushes. Above 1 Nm, half the hand torque during
+# the model's own turns runs with the motion (2026-11-28), so this path needs a firmer, longer push and low speed.
+HELP_TORQUE_ON = 1.5  # Nm
+HELP_ENTRY_TIME = 0.2  # s
+HELP_MAX_SPEED = 11.0  # m/s (25 mph)
 # Follow target lead beyond TORQUE_ON, in the push direction. 0.5 deg/Nm (first drive, 2026-11-28) kept the rack about
 # 1 deg ahead of the hands, so the driver still did the work and hit the ~3.2 Nm abort within 0.4-0.8 s in 10 of 20 drops.
 LEAD_DEG_PER_NM = 2.0
 RELEASE_TIME = 1.0  # s for a full blend to decay back to the model
 BLEND_IN_TIME = 0.2  # s for a full blend in, so entry with the larger lead has no step
+# Rate lead: while the wheel turns the way the driver pushes, lead by where it will be. Both co-op disengages on
+# 2026-11-28 were fast turns (30-100 deg/s) with the rack only 2-3 deg ahead until the torque passed the ~3.2 Nm abort.
+RATE_LEAD_TIME = 0.15  # s
+RATE_LEAD_MAX = 8.0  # deg
 TORQUE_TO_ANGLE_SIGN = 1.0  # positive steeringTorque turns steeringAngleDeg up (both negated EPAS signals; confirmed 2026-11-28)
 
 
@@ -34,6 +45,7 @@ class CoopSteering:
     self.enabled = False
     self.blend = 0.0
     self._held = 0.0
+    self._help_held = 0.0
     self._engaged = False
     self._angle_prev: float | None = None
     self._rate = FirstOrderFilter(0.0, 0.1, DT)
@@ -46,16 +58,19 @@ class CoopSteering:
 
     if not lat_active:
       # the toggle is latched here, so flipping it mid-drive takes effect at the next engage
-      self.enabled, self.blend, self._held, self._engaged = toggle, 0.0, 0.0, False
+      self.enabled, self.blend, self._held, self._help_held, self._engaged = toggle, 0.0, 0.0, 0.0, False
       return model_angle
     if not self.enabled:
       return model_angle
 
     torque = abs(driver_torque)
     self._held = self._held + DT if torque >= TORQUE_ON else 0.0
-    if (not self._engaged and self._held >= ENTRY_TIME and abs(self._rate.x) < STILL_RATE
-        and v_ego > MIN_SPEED):
-      self._engaged = True
+    helping = abs(self._rate.x) >= STILL_RATE and np.sign(self._rate.x) == TORQUE_TO_ANGLE_SIGN * np.sign(driver_torque)
+    self._help_held = self._help_held + DT if (helping and torque >= HELP_TORQUE_ON) else 0.0
+    if not self._engaged and v_ego > MIN_SPEED:
+      still_entry = self._held >= ENTRY_TIME and abs(self._rate.x) < STILL_RATE
+      help_entry = self._help_held >= HELP_ENTRY_TIME and v_ego < HELP_MAX_SPEED
+      self._engaged = still_entry or help_entry
 
     if self._engaged and torque >= TORQUE_OFF:
       want = float(np.clip((torque - TORQUE_ON) / (TORQUE_FULL - TORQUE_ON), 0.0, 1.0))
@@ -68,6 +83,8 @@ class CoopSteering:
 
     lead = TORQUE_TO_ANGLE_SIGN * np.sign(driver_torque) * LEAD_DEG_PER_NM * max(0.0, torque - TORQUE_ON)
     follow = measured_angle + lead
+    if self._engaged and helping:
+      follow += float(np.clip(self._rate.x * RATE_LEAD_TIME, -RATE_LEAD_MAX, RATE_LEAD_MAX))
     # pushing the way the model already steers further: never hold the rack back behind it (7 of 20 drops on 2026-11-28)
     if np.sign(driver_torque) * (model_angle - follow) > 0:
       follow = model_angle
