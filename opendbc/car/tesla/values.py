@@ -1,4 +1,4 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum, IntFlag
 from opendbc.car import Bus, CarSpecs, DbcDict, PlatformConfig, Platforms
 from opendbc.car.lateral import AngleSteeringLimitsVM
@@ -188,6 +188,14 @@ class CarControllerParams:
   ACCEL_MIN = -3.48  # m/s^2
   JERK_LIMIT_MAX = 4.9  # m/s^3, ACC faults at 5.0
   JERK_LIMIT_MIN = -4.9  # m/s^3, ACC faults at 5.0
+
+
+class CoopTurnParams(CarControllerParams):
+  # Pre-AP co-op turn assist with the blinker, below COOP_FAST_RACK_SPEED only: hand-over-hand intersection turns ran
+  # 100-300 deg/s past the 250 deg/s cap (2026-11-29). The panda checks only the lateral-jerk rate, which is higher there.
+  # 6 until a lot test shows no EPAS fault at 8 (faults at 12 at a standstill).
+  ANGLE_LIMITS: AngleSteeringLimitsVM = replace(CarControllerParams.ANGLE_LIMITS, MAX_ANGLE_RATE=6)
+  COOP_FAST_RACK_SPEED = 4.5  # m/s (10 mph)
 
 
 class TeslaLegacyParams(IntFlag):

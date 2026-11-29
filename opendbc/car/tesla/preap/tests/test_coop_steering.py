@@ -127,3 +127,46 @@ def test_pushing_the_way_the_model_already_steers_never_holds_it_back():
   assert coop.blend == 1.0
   assert coop.update(10.0, 5.0, TORQUE_FULL, SPEED, True, True) == 10.0  # model is ahead in the push direction
   assert coop.update(10.0, 5.0, -TORQUE_FULL, SPEED, True, True) < 5.0  # pushing against it still follows the hands
+
+
+def test_a_light_push_toward_the_blinker_enters_a_turn_quickly():
+  def push(turn_dir, frames):
+    coop, angle = engaged_coop(), 0.0
+    for _ in range(frames):  # wheel already turning +20 deg/s, 1.1 Nm pushing the same way
+      coop.update(10.0, angle, 1.1, 5.0, True, True, turn_dir)
+      angle += 20.0 * DT
+    return coop
+  quick = int((coop_steering.TURN_HELP_ENTRY_TIME + 0.1) / DT)  # entry time plus the wheel-rate filter settling
+  assert push(1, quick)._engaged  # blinker left, pushing left
+  assert not push(0, 200)._engaged  # no blinker: 1.1 Nm riding a turning wheel is not a push
+  assert not push(-1, 200)._engaged  # blinker right, pushing left: today's rules
+
+
+def test_a_turn_toward_the_blinker_leads_further():
+  def lead(turn_dir):
+    coop = engaged_coop()
+    run(coop, 60, torque=TORQUE_FULL, speed=5.0)
+    angle = 0.0
+    for _ in range(30):
+      ahead = coop.update(-50.0, angle, TORQUE_FULL, 5.0, True, True, turn_dir) - angle
+      angle += 100.0 * DT
+    return ahead
+  torque_lead = coop_steering.LEAD_DEG_PER_NM * (TORQUE_FULL - coop_steering.TORQUE_ON)
+  assert lead(0) == pytest.approx(torque_lead + RATE_LEAD_MAX, abs=0.5)
+  assert lead(1) == pytest.approx(torque_lead + coop_steering.TURN_RATE_LEAD_MAX, abs=0.5)
+
+
+def test_the_faster_rack_only_raises_the_low_speed_rate_cap():
+  from opendbc.car.lateral import apply_steer_angle_limits_vm
+  from opendbc.car.tesla.interface import CarInterface
+  from opendbc.car.tesla.values import CarControllerParams, CoopTurnParams
+  from opendbc.car.vehicle_model import VehicleModel
+  VM = VehicleModel(CarInterface.get_non_essential_params("TESLA_MODEL_S_HW3"))
+
+  def step(params, v):
+    return apply_steer_angle_limits_vm(200.0, 0.0, v, 0.0, True, params, VM)
+
+  assert step(CarControllerParams, 3.0) == pytest.approx(CarControllerParams.ANGLE_LIMITS.MAX_ANGLE_RATE)
+  assert step(CoopTurnParams, 3.0) == pytest.approx(CoopTurnParams.ANGLE_LIMITS.MAX_ANGLE_RATE)
+  assert CoopTurnParams.ANGLE_LIMITS.MAX_ANGLE_RATE < 12  # EPAS faults at 12 deg/frame at a standstill
+  assert CoopTurnParams.ANGLE_LIMITS.STEER_ANGLE_MAX == CarControllerParams.ANGLE_LIMITS.STEER_ANGLE_MAX

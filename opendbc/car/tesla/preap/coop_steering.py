@@ -37,6 +37,12 @@ BLEND_IN_TIME = 0.2  # s for a full blend in, so entry with the larger lead has 
 # 2026-11-28 were fast turns (30-100 deg/s) with the rack only 2-3 deg ahead until the torque passed the ~3.2 Nm abort.
 RATE_LEAD_TIME = 0.15  # s
 RATE_LEAD_MAX = 8.0  # deg
+# Blinker on below HELP_MAX_SPEED: the driver has said which way the turn goes, so a push that way enters as lightly
+# as from a still wheel and leads further. At the intersection drops on 2026-11-29 the rack lagged the wheel 10-37 deg.
+TURN_HELP_TORQUE_ON = 1.0  # Nm
+TURN_HELP_ENTRY_TIME = 0.1  # s
+TURN_RATE_LEAD_TIME = 0.25  # s
+TURN_RATE_LEAD_MAX = 15.0  # deg
 TORQUE_TO_ANGLE_SIGN = 1.0  # positive steeringTorque turns steeringAngleDeg up (both negated EPAS signals; confirmed 2026-11-28)
 
 
@@ -47,11 +53,13 @@ class CoopSteering:
     self._held = 0.0
     self._help_held = 0.0
     self._engaged = False
+    self.toward_turn = False
     self._angle_prev: float | None = None
     self._rate = FirstOrderFilter(0.0, 0.1, DT)
 
   def update(self, model_angle: float, measured_angle: float, driver_torque: float, v_ego: float,
-             lat_active: bool, toggle: bool) -> float:
+             lat_active: bool, toggle: bool, turn_dir: int = 0) -> float:
+    """turn_dir: +1/-1 for a blinker toward positive/negative steering angle below HELP_MAX_SPEED, else 0."""
     rate = 0.0 if self._angle_prev is None else (measured_angle - self._angle_prev) / DT
     self._angle_prev = measured_angle
     self._rate.update(rate)
@@ -66,10 +74,12 @@ class CoopSteering:
     torque = abs(driver_torque)
     self._held = self._held + DT if torque >= TORQUE_ON else 0.0
     helping = abs(self._rate.x) >= STILL_RATE and np.sign(self._rate.x) == TORQUE_TO_ANGLE_SIGN * np.sign(driver_torque)
-    self._help_held = self._help_held + DT if (helping and torque >= HELP_TORQUE_ON) else 0.0
+    self.toward_turn = turn_dir != 0 and TORQUE_TO_ANGLE_SIGN * np.sign(driver_torque) == turn_dir
+    help_on, help_time = (TURN_HELP_TORQUE_ON, TURN_HELP_ENTRY_TIME) if self.toward_turn else (HELP_TORQUE_ON, HELP_ENTRY_TIME)
+    self._help_held = self._help_held + DT if (helping and torque >= help_on) else 0.0
     if not self._engaged and v_ego > MIN_SPEED:
       still_entry = self._held >= ENTRY_TIME and abs(self._rate.x) < STILL_RATE
-      help_entry = self._help_held >= HELP_ENTRY_TIME and v_ego < HELP_MAX_SPEED
+      help_entry = self._help_held >= help_time and v_ego < HELP_MAX_SPEED
       self._engaged = still_entry or help_entry
 
     if self._engaged and torque >= TORQUE_OFF:
@@ -84,7 +94,8 @@ class CoopSteering:
     lead = TORQUE_TO_ANGLE_SIGN * np.sign(driver_torque) * LEAD_DEG_PER_NM * max(0.0, torque - TORQUE_ON)
     follow = measured_angle + lead
     if self._engaged and helping:
-      follow += float(np.clip(self._rate.x * RATE_LEAD_TIME, -RATE_LEAD_MAX, RATE_LEAD_MAX))
+      lead_time, lead_max = (TURN_RATE_LEAD_TIME, TURN_RATE_LEAD_MAX) if self.toward_turn else (RATE_LEAD_TIME, RATE_LEAD_MAX)
+      follow += float(np.clip(self._rate.x * lead_time, -lead_max, lead_max))
     # pushing the way the model already steers further: never hold the rack back behind it (7 of 20 drops on 2026-11-28)
     if np.sign(driver_torque) * (model_angle - follow) > 0:
       follow = model_angle

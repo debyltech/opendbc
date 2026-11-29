@@ -5,10 +5,10 @@ from opendbc.car.lateral import apply_steer_angle_limits_vm
 from opendbc.car.interfaces import CarControllerBase
 from opendbc.car.tesla.teslacan import TeslaCAN
 from opendbc.car.tesla.teslacan_legacy import TeslaCANRaven
-from opendbc.car.tesla.values import CarControllerParams, CANBUS, LEGACY_CARS, CAR
+from opendbc.car.tesla.values import CarControllerParams, CoopTurnParams, CANBUS, LEGACY_CARS, CAR
 from opendbc.car.vehicle_model import VehicleModel
 from opendbc.car.tesla.preap.carcontroller import PreAPLongController, init_preap_can
-from opendbc.car.tesla.preap.coop_steering import CoopSteering
+from opendbc.car.tesla.preap.coop_steering import HELP_MAX_SPEED, CoopSteering
 from opendbc.car.tesla.preap.nap_conf import nap_conf
 from opendbc.car.tesla.preap.stock_cc_spoofer import StockCCSpoofer
 
@@ -101,10 +101,14 @@ class CarController(CarControllerBase):
 
     if self.frame % 2 == 0:
       # toggle read only while steering is inactive: the controller latches it at engage
+      turn_dir = 0
+      if CS.out.leftBlinker != CS.out.rightBlinker and CS.out.vEgoRaw < HELP_MAX_SPEED:
+        turn_dir = 1 if CS.out.leftBlinker else -1  # left is positive steering angle
       target = self.coop.update(actuators.steeringAngleDeg, CS.out.steeringAngleDeg, CS.out.steeringTorque, CS.out.vEgoRaw,
-                                lat_active, not lat_active and nap_conf.coop_steering)
+                                lat_active, not lat_active and nap_conf.coop_steering, turn_dir)
+      fast_rack = self.coop.blend > 0.0 and self.coop.toward_turn and CS.out.vEgoRaw < CoopTurnParams.COOP_FAST_RACK_SPEED
       self.apply_angle_last = apply_steer_angle_limits_vm(target, self.apply_angle_last, CS.out.vEgoRaw, CS.out.steeringAngleDeg,
-                                                          lat_active, CarControllerParams, self.VM)
+                                                          lat_active, CoopTurnParams if fast_rack else CarControllerParams, self.VM)
       cntr = (self.frame // 2) % 16
       can_sends.append(self.tesla_can.create_steering_control(cntr, self.apply_angle_last, lat_active))
       can_sends.append(self.tesla_can.create_epas_control(cntr, 1))
