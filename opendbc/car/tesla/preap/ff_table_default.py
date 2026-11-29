@@ -17,19 +17,21 @@ SPEED_BP = [0.0, 5.0, 12.0, 20.0, 30.0, 40.0]
 ACCEL_BP = [-1.5, -1.0, -0.5, 0.0, 0.5, 1.0, 1.5, 2.0, 2.5]
 
 # pedal_di values: DEFAULT_TABLE[speed_idx][accel_idx]
-# Negative and zero values, plus the 0 m/s row, are computed from:
+# Negative and zero values are computed from:
 # interp(accel, [REGEN_MAX, 0, ACCEL_MAX], [DI_MIN, 0, max_pedal]).
-# Positive values at 5-40 m/s apply a conservative 0.65 field correction to
+# Positive values at every speed apply a conservative 0.65 field correction to
 # the legacy-derived fallback. The 5 m/s correction preserves monotonic
-# positive effort and prevents a 5-to-12 m/s drop. External calibrated tables
-# remain authoritative.
+# positive effort and prevents a 5-to-12 m/s drop. The uncorrected 0 m/s row
+# (20 DI per m/s²) kicked launches: the car delivered 2.4-3.0 m/s² for a 1.56
+# request, the plant measures 5-11 DI per m/s² below 4 m/s (2026-11-28/29).
+# External calibrated tables remain authoritative.
 # where max_pedal = interp(speed, PEDAL_BP, PEDAL_MAX_VALUES)
 # and zero_torque_di = 0 (applied as offset at runtime)
 #
 # Each row is a speed, each column is an accel request.
 #         -1.5   -1.0   -0.5    0.0    0.5    1.0    1.5    2.0    2.5
 DEFAULT_TABLE = [
-    [-5.00, -3.33, -1.67,  0.00, 10.00, 20.00, 30.00, 40.00, 50.00],  # 0 m/s
+    [-5.00, -3.33, -1.67,  0.00,  6.50, 13.00, 19.50, 26.00, 32.50],  # 0 m/s
     [-5.00, -3.33, -1.67,  0.00,  7.54, 15.08, 22.62, 30.16, 37.70],  # 5 m/s
     [-5.00, -3.33, -1.67,  0.00,  8.58, 17.16, 25.74, 34.32, 42.90],  # 12 m/s
     [-5.00, -3.33, -1.67,  0.00,  9.62, 19.24, 28.86, 38.48, 48.10],  # 20 m/s

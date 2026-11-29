@@ -811,8 +811,8 @@ class TestFeedforwardModel:
   def _fixtures(self, mock_nap_conf, mock_zero_torque):
     pass
 
-  def test_default_table_only_scales_positive_branch_above_zero_speed(self):
-    """The field correction must not alter regen or the 0 m/s fallback."""
+  def test_default_table_only_scales_positive_branch(self):
+    """The field correction scales positive effort at every speed and never alters regen."""
     from opendbc.car.tesla.preap.virtual_das import FeedforwardModel
     from opendbc.car.tesla.preap.ff_table_default import SPEED_BP, ACCEL_BP
 
@@ -824,7 +824,7 @@ class TestFeedforwardModel:
         expected = float(np.interp(accel,
                                    [REGEN_MAX, 0.0, ACCEL_MAX],
                                    [PEDAL_DI_MIN, 0.0, max_pedal]))
-        if speed >= 5.0 and accel > 0.0:
+        if accel > 0.0:
           expected *= HIGH_SPEED_FALLBACK_FIELD_SCALE
         got = ff.get(accel, speed, zero_torque_di=0.0)
         assert got == pytest.approx(expected, abs=0.01), (
@@ -1558,3 +1558,13 @@ def test_no_negative_trim_winds_up_past_the_regen_floor():
     vdas.update(-1.3, v_ego=20.0, prev_pedal_di=vdas.prev_pedal_di, a_ego=-0.9,
                 freeze_integrator=False, regen_floor=-1.25)
   assert vdas.inner_pid.i >= -1e-9
+
+
+def test_standstill_launch_does_not_kick(mock_nap_conf, mock_zero_torque):
+  """A held car must not build a launch kick: 1 s into a 1.5 m/s² launch request at
+  standstill (route 0000005d t≈8 s) the pedal stays well short of the old 20 DI."""
+  vdas = VirtualDAS(dt=0.02)
+  di = 0.0
+  for _ in range(50):
+    di = vdas.update(1.5, v_ego=0.0, prev_pedal_di=di, a_ego=0.0)
+  assert 0.0 < di <= 15.0
