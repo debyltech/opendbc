@@ -106,7 +106,7 @@ class CarController(CarControllerBase):
         turn_dir = 1 if CS.out.leftBlinker else -1  # left is positive steering angle
       target = self.coop.update(actuators.steeringAngleDeg, CS.out.steeringAngleDeg, CS.out.steeringTorque, CS.out.vEgoRaw,
                                 lat_active, not lat_active and nap_conf.coop_steering, turn_dir)
-      fast_rack = self.coop.blend > 0.0 and self.coop.toward_turn and CS.out.vEgoRaw < CoopTurnParams.COOP_FAST_RACK_SPEED
+      fast_rack = self.coop.blend > 0.0 and self.coop.turn_push and CS.out.vEgoRaw < CoopTurnParams.COOP_FAST_RACK_SPEED
       self.apply_angle_last = apply_steer_angle_limits_vm(target, self.apply_angle_last, CS.out.vEgoRaw, CS.out.steeringAngleDeg,
                                                           lat_active, CoopTurnParams if fast_rack else CarControllerParams, self.VM)
       cntr = (self.frame // 2) % 16

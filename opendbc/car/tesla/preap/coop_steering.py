@@ -43,6 +43,9 @@ TURN_HELP_TORQUE_ON = 1.0  # Nm
 TURN_HELP_ENTRY_TIME = 0.1  # s
 TURN_RATE_LEAD_TIME = 0.25  # s
 TURN_RATE_LEAD_MAX = 15.0  # deg
+# Well into a turn below HELP_MAX_SPEED, a push either way is the driver steering it (unwinding the exit or tightening it),
+# blinker or not: all 4 turn drops on 2026-11-29 were exits, the blinker already self-cancelled, the wheel unwinding at 100-300 deg/s.
+TURN_WHEEL_ANGLE = 90.0  # deg
 TORQUE_TO_ANGLE_SIGN = 1.0  # positive steeringTorque turns steeringAngleDeg up (both negated EPAS signals; confirmed 2026-11-28)
 
 
@@ -53,7 +56,7 @@ class CoopSteering:
     self._held = 0.0
     self._help_held = 0.0
     self._engaged = False
-    self.toward_turn = False
+    self.turn_push = False
     self._angle_prev: float | None = None
     self._rate = FirstOrderFilter(0.0, 0.1, DT)
 
@@ -74,8 +77,9 @@ class CoopSteering:
     torque = abs(driver_torque)
     self._held = self._held + DT if torque >= TORQUE_ON else 0.0
     helping = abs(self._rate.x) >= STILL_RATE and np.sign(self._rate.x) == TORQUE_TO_ANGLE_SIGN * np.sign(driver_torque)
-    self.toward_turn = turn_dir != 0 and TORQUE_TO_ANGLE_SIGN * np.sign(driver_torque) == turn_dir
-    help_on, help_time = (TURN_HELP_TORQUE_ON, TURN_HELP_ENTRY_TIME) if self.toward_turn else (HELP_TORQUE_ON, HELP_ENTRY_TIME)
+    in_turn = abs(measured_angle) > TURN_WHEEL_ANGLE and v_ego < HELP_MAX_SPEED
+    self.turn_push = in_turn or (turn_dir != 0 and TORQUE_TO_ANGLE_SIGN * np.sign(driver_torque) == turn_dir)
+    help_on, help_time = (TURN_HELP_TORQUE_ON, TURN_HELP_ENTRY_TIME) if self.turn_push else (HELP_TORQUE_ON, HELP_ENTRY_TIME)
     self._help_held = self._help_held + DT if (helping and torque >= help_on) else 0.0
     if not self._engaged and v_ego > MIN_SPEED:
       still_entry = self._held >= ENTRY_TIME and abs(self._rate.x) < STILL_RATE
@@ -94,7 +98,7 @@ class CoopSteering:
     lead = TORQUE_TO_ANGLE_SIGN * np.sign(driver_torque) * LEAD_DEG_PER_NM * max(0.0, torque - TORQUE_ON)
     follow = measured_angle + lead
     if self._engaged and helping:
-      lead_time, lead_max = (TURN_RATE_LEAD_TIME, TURN_RATE_LEAD_MAX) if self.toward_turn else (RATE_LEAD_TIME, RATE_LEAD_MAX)
+      lead_time, lead_max = (TURN_RATE_LEAD_TIME, TURN_RATE_LEAD_MAX) if self.turn_push else (RATE_LEAD_TIME, RATE_LEAD_MAX)
       follow += float(np.clip(self._rate.x * lead_time, -lead_max, lead_max))
     # pushing the way the model already steers further: never hold the rack back behind it (7 of 20 drops on 2026-11-28)
     if np.sign(driver_torque) * (model_angle - follow) > 0:

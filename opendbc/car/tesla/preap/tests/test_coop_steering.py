@@ -170,3 +170,18 @@ def test_the_faster_rack_only_raises_the_low_speed_rate_cap():
   assert step(CoopTurnParams, 3.0) == pytest.approx(CoopTurnParams.ANGLE_LIMITS.MAX_ANGLE_RATE)
   assert CoopTurnParams.ANGLE_LIMITS.MAX_ANGLE_RATE < 12  # EPAS faults at 12 deg/frame at a standstill
   assert CoopTurnParams.ANGLE_LIMITS.STEER_ANGLE_MAX == CarControllerParams.ANGLE_LIMITS.STEER_ANGLE_MAX
+
+
+def test_unwinding_a_turn_after_the_blinker_cancels_still_enters_quickly_and_leads():
+  def unwind(start, torque=-1.1, speed=3.0, frames=int((coop_steering.TURN_HELP_ENTRY_TIME + 0.1) / DT)):
+    coop, angle, ahead = CoopSteering(), start, 0.0
+    coop.update(start, start, 0.0, speed, False, True)  # engaged mid-turn
+    for _ in range(frames):  # no blinker, the wheel (and the model) unwinding toward centre at 150 deg/s
+      ahead = coop.update(angle, angle, torque, speed, True, True, 0) - angle
+      angle -= 150.0 * DT
+    return coop, ahead
+  assert unwind(250.0)[0]._engaged
+  assert not unwind(60.0)[0]._engaged  # a small angle is not a turn: a light push riding the wheel stays the model's
+  assert not unwind(250.0, speed=HELP_MAX_SPEED + 1.0)[0]._engaged
+  coop, ahead = unwind(250.0, torque=-TORQUE_FULL, frames=40)
+  assert coop.turn_push and ahead < -RATE_LEAD_MAX - 1.0  # leads the unwind further than outside a turn
