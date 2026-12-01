@@ -16,6 +16,7 @@ from opendbc.car.tesla.preap.engagement import PreAPEngagement
 from opendbc.car.tesla.preap.nap_conf import PEDAL_DI_ZERO, PEDAL_MAX_VALUES
 from opendbc.car.tesla.preap.pedal_feedback import PedalFeedback
 from opendbc.car.tesla.preap.teslacan import GAS_COMMAND_ID, PEDAL_D, PEDAL_M1, TeslaCANPreAP
+from opendbc.car.tesla.pedal import controller as pedal_controller
 from opendbc.car.tesla.pedal.controller import (
   PEDAL_RAMP_RATE_UP,
   PedalZeroTorque,
@@ -675,6 +676,22 @@ def test_zero_torque_anchor_converges_without_a_command_step():
       accel_command=0.0,
     )
   assert zero_torque.value == pytest.approx(6.0)
+
+
+def test_zero_torque_anchor_starts_from_the_last_drive_and_rejects_bad_saves():
+  assert PedalZeroTorque(9.0).value == pytest.approx(9.0)
+  assert PedalZeroTorque(float('nan')).value == pytest.approx(PEDAL_DI_ZERO)
+  assert PedalZeroTorque(80.0).value == pytest.approx(pedal_controller.ZERO_TORQUE_SAVED_MAX)
+
+
+def test_zero_torque_anchor_saves_at_most_once_a_minute(monkeypatch):
+  saves = []
+  monkeypatch.setattr(type(pedal_controller.nap_conf), 'pedal_zero_torque_di',
+                      property(lambda self: 0.0, lambda self, v: saves.append(v)))
+  zero_torque = PedalZeroTorque()
+  for _ in range(2 * pedal_controller.ZERO_TORQUE_SAVE_UPDATES):
+    zero_torque.update(torque_level=-0.5, current_pedal_di=9.0, v_ego=17.0, control_active=True, accel_command=0.0)
+  assert saves == [pytest.approx(9.0)]  # learned within seconds, saved once after the first minute; unchanged after
 
 
 def test_zero_torque_anchor_ignores_inactive_pedal_feedback():

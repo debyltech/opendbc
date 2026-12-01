@@ -31,16 +31,23 @@ TORQUE_LEVEL_DECEL = -30.0  # lower bound — below this is real braking
 ZERO_TORQUE_MIN_SPEED = 10.0 * CV.MPH_TO_MS  # only learn above 10 mph
 ZERO_TORQUE_SETTLE_UPDATES = 25  # 0.5s at 50 Hz, longer than the configured 0.4s actuator delay
 ZERO_TORQUE_ADAPT_RATE = 0.1  # DI per update
+# The learned value is kept across drives. Starting each drive at 0 left the first hand-backs from the gas ~9 DI short
+# of holding speed: the car slowed at -1 m/s^2 for a second each time and the driver pressed again (2026-11-30, t=56-92).
+ZERO_TORQUE_SAVE_UPDATES = 3000  # at most one save a minute at 50 Hz
+ZERO_TORQUE_SAVE_STEP = 0.5  # DI
+ZERO_TORQUE_SAVED_MAX = 20.0  # DI; a stored value past this is not a coast point
 
 
 class PedalZeroTorque:
   """Learns the pedal DI position that produces zero motor torque."""
 
-  def __init__(self):
-    self.value = PEDAL_DI_ZERO  # start at coast, refine from real data
-    self._target = PEDAL_DI_ZERO
+  def __init__(self, saved: float = PEDAL_DI_ZERO):
+    self.value = float(clip(saved, PEDAL_DI_MIN, ZERO_TORQUE_SAVED_MAX)) if isfinite(saved) else PEDAL_DI_ZERO
+    self._target = self.value
     self._best_torque = TORQUE_LEVEL_DECEL
     self._settled_updates = 0
+    self._saved = self.value
+    self._updates_since_save = 0
 
   def update(self, torque_level: float, current_pedal_di: float, v_ego: float, *,
              control_active: bool, accel_command: float):
@@ -75,6 +82,11 @@ class PedalZeroTorque:
         self.value + ZERO_TORQUE_ADAPT_RATE,
       ))
 
+    self._updates_since_save += 1
+    if self._updates_since_save >= ZERO_TORQUE_SAVE_UPDATES and abs(self.value - self._saved) >= ZERO_TORQUE_SAVE_STEP:
+      nap_conf.pedal_zero_torque_di = self.value
+      self._saved, self._updates_since_save = self.value, 0
+
   def get(self, v_ego: float) -> float:
     """Returns the zero-torque DI value. Falls back to DI=0 at low speed."""
     if v_ego < 5.0 * CV.MPH_TO_MS:
@@ -83,7 +95,7 @@ class PedalZeroTorque:
 
 
 # Module-level singleton — persists across calls, learns over the drive
-_zero_torque = PedalZeroTorque()
+_zero_torque = PedalZeroTorque(nap_conf.pedal_zero_torque_di)
 
 
 def get_zero_torque():

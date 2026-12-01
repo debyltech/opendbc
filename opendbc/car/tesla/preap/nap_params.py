@@ -22,6 +22,7 @@ class NAPParamKeys:
   PEDAL_CALIB_MAX = "NAPPedalCalibMax"
   PEDAL_CALIB_FACTOR = "NAPPedalCalibFactor"
   PEDAL_CALIB_ZERO = "NAPPedalCalibZero"
+  PEDAL_ZERO_TORQUE_DI = "NAPPedalZeroTorqueDI"  # learned by PedalZeroTorque, kept across drives
 
   # Radar
   RADAR_ENABLED = "NAPRadarEnabled"

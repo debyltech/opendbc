@@ -393,6 +393,23 @@ class NAPConf:
     self._put('pedal_calib_zero', float(value))
 
   @property
+  def pedal_zero_torque_di(self):
+    """The pedal DI the last drive learned for zero motor torque (PedalZeroTorque)."""
+    try:
+      return self._get_param_float(NAPParamKeys.PEDAL_ZERO_TORQUE_DI, 'pedal_zero_torque_di', 0.0)
+    except Exception:  # a missing key must not stop the car interface from loading
+      return 0.0
+
+  @pedal_zero_torque_di.setter
+  def pedal_zero_torque_di(self, value):
+    if _PARAMS_AVAILABLE:
+      try:
+        _params.put(NAPParamKeys.PEDAL_ZERO_TORQUE_DI, float(value))  # non-blocking
+      except Exception:  # never fail the control loop over a lost save
+        pass
+    self._cache['pedal_zero_torque_di'] = float(value)  # no JSON write from the control loop
+
+  @property
   def pedal_factor(self):
     """Calibration scaling: 100.0 / (pedal_max - pedal_pressed)"""
     return self._get_param_float(NAPParamKeys.PEDAL_CALIB_FACTOR, 'pedal_calib_factor', 1.0)
