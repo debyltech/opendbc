@@ -52,6 +52,10 @@ TURN_WHEEL_ANGLE = 90.0  # deg
 # only 6 other pushes did, so resting hands dragging on the model's turns stay under it.
 RESIST_TORQUE_ON = 1.5  # Nm
 RESIST_ENTRY_TIME = 0.1  # s
+# While resisting, co-op only takes back what the model wants beyond the wheel, in proportion to the torque (all of it by
+# TORQUE_FULL); it steers the driver's way only past TORQUE_FULL, or once the wheel turns the driver's way. A still-wheel
+# entry is a resist too when the model sits this far the other way: 95% of nudges enter within 3 deg of it, resists 6-64.
+RESIST_GAP = 5.0  # deg
 TORQUE_TO_ANGLE_SIGN = 1.0  # positive steeringTorque turns steeringAngleDeg up (both negated EPAS signals; confirmed 2026-11-28)
 
 
@@ -62,6 +66,7 @@ class CoopSteering:
     self._held = 0.0
     self._help_held = 0.0
     self._resist_held = 0.0
+    self._resisting = False
     self._engaged = False
     self.turn_push = False
     self._angle_prev: float | None = None
@@ -77,6 +82,7 @@ class CoopSteering:
     if not lat_active:
       # the toggle is latched here, so flipping it mid-drive takes effect at the next engage
       self.enabled, self.blend, self._held, self._help_held, self._resist_held, self._engaged = toggle, 0.0, 0.0, 0.0, 0.0, False
+      self._resisting = False
       return model_angle
     if not self.enabled:
       return model_angle
@@ -94,7 +100,12 @@ class CoopSteering:
     if not self._engaged and v_ego > MIN_SPEED:
       still_entry = self._held >= ENTRY_TIME and abs(self._rate.x) < STILL_RATE
       help_entry = self._help_held >= help_time and v_ego < HELP_MAX_SPEED
-      self._engaged = still_entry or help_entry or self._resist_held >= RESIST_ENTRY_TIME
+      resist_entry = self._resist_held >= RESIST_ENTRY_TIME
+      self._engaged = still_entry or help_entry or resist_entry
+      model_against = np.sign(driver_torque) * (model_angle - measured_angle) <= -RESIST_GAP
+      self._resisting = resist_entry or (still_entry and not help_entry and model_against)
+    if helping or not self._engaged:
+      self._resisting = False  # the wheel turning the driver's way is steering, not holding back
 
     if self._engaged and torque >= TORQUE_OFF:
       want = float(np.clip((torque - TORQUE_ON) / (TORQUE_FULL - TORQUE_ON), 0.0, 1.0))
@@ -105,7 +116,8 @@ class CoopSteering:
       if self.blend == 0.0 and torque < TORQUE_OFF:
         self._engaged = False
 
-    lead = TORQUE_TO_ANGLE_SIGN * np.sign(driver_torque) * LEAD_DEG_PER_NM * max(0.0, torque - TORQUE_ON)
+    lead_from = TORQUE_FULL if self._resisting else TORQUE_ON
+    lead = TORQUE_TO_ANGLE_SIGN * np.sign(driver_torque) * LEAD_DEG_PER_NM * max(0.0, torque - lead_from)
     follow = measured_angle + lead
     if self._engaged and helping:
       lead_time, lead_max = (TURN_RATE_LEAD_TIME, TURN_RATE_LEAD_MAX) if self.turn_push else (RATE_LEAD_TIME, RATE_LEAD_MAX)

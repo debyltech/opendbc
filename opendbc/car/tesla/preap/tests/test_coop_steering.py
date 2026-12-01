@@ -43,15 +43,36 @@ def test_light_hands_dragging_on_an_openpilot_turn_do_not_enter():
     assert out == 10.0 and coop.blend == 0.0
 
 
-def test_holding_back_an_oversteering_turn_enters_at_any_speed_and_eases_the_rack():
+def test_holding_back_an_oversteering_turn_limits_the_model_without_steering_the_other_way():
   for speed in (5.0, SPEED):
     coop = engaged_coop()
-    run(coop, int(coop_steering.RESIST_ENTRY_TIME / DT) - 1, model=30.0, angle=20.0, torque=-1.8, rate=20.0, speed=speed)
+    run(coop, int(coop_steering.RESIST_ENTRY_TIME / DT) - 1, model=30.0, angle=20.0, torque=-1.5, rate=20.0, speed=speed)
     assert coop.blend == 0.0  # a brief jab is not a hold
-    out, angle = run(coop, int(BLEND_IN_TIME / DT) + 2, model=30.0, angle=20.0, torque=-1.8, rate=20.0, speed=speed)
-    assert coop.blend > 0.5 and out < angle  # the rack now sits behind the wheel, with the hands, not 10 deg ahead
+    out, angle = run(coop, int(BLEND_IN_TIME / DT) + 2, model=30.0, angle=20.0, torque=-1.5, rate=20.0, speed=speed)
+    assert angle < out < 30.0  # part of the model's extra turn taken back, never past the hands
+    out, angle = run(coop, 20, model=30.0, angle=angle, torque=-2.0)
+    assert out == pytest.approx(angle)  # a full hold stops the rack where the hands are
+    out, angle = run(coop, 20, model=30.0, angle=angle, torque=-2.6)
+    assert out < angle - 1.0  # past TORQUE_FULL it helps the driver's way
     out, _ = run(coop, int((RELEASE_TIME + 0.1) / DT), model=30.0, angle=angle)
     assert out == 30.0  # let go: back to the model
+
+
+def test_steering_against_the_model_assists_once_the_wheel_turns_the_drivers_way():
+  coop = engaged_coop()
+  _, angle = run(coop, 15, model=30.0, angle=20.0, torque=-1.8, rate=20.0)
+  held, angle = run(coop, 10, model=30.0, angle=angle, torque=-1.8)
+  turning, angle = run(coop, 10, model=30.0, angle=angle, torque=-1.8, rate=-20.0)
+  assert held >= angle - 1e-6 and turning < angle  # holding: no lead; turning the other way: led
+
+
+def test_a_still_wheel_push_with_the_model_far_the_other_way_is_a_resist():
+  coop = engaged_coop()
+  out, angle = run(coop, 30, model=30.0, angle=20.0, torque=-1.8)
+  assert angle - 1e-6 <= out < 30.0
+  nudge = engaged_coop()
+  out, angle = run(nudge, 30, model=2.0, angle=0.0, torque=-1.8)
+  assert out < angle  # a nudge still leads the hands
 
 
 def test_pushing_with_a_turning_wheel_enters_only_at_low_speed_after_a_firm_push():
