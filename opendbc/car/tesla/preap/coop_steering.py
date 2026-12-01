@@ -1,15 +1,16 @@
 """Software co-op steering for pre-AP angle control.
 
 The 2012 rack has no co-op mode (DAS_steeringControlType 2 is RESERVED), so a light push is read from the torsion-bar
-torque instead: once the driver holds it from a nearly still wheel (or, under 25 mph, pushes harder the way the wheel is
-already turning), the angle target follows the wheel plus a lead in the push direction (from the torque, and from the
-wheel's rate while it turns that way), and hands back to the model over about a second after release. A hard push is unchanged: the rack
-drops angle control itself (EPAS_eacErrorCode 3, observed at 3.2-5 Nm) and openpilot disengages. The result still goes
-through apply_steer_angle_limits_vm, so the panda's angle limits are untouched.
+torque instead: once the driver holds it from a nearly still wheel, firmly holds back a wheel the model is turning, or
+(under 25 mph) pushes harder the way the wheel is already turning, the angle target follows the wheel plus a lead in the
+push direction (from the torque, and from the wheel's rate while it turns that way), and hands back to the model over
+about a second after release. A hard push is unchanged: the rack drops angle control itself (EPAS_eacErrorCode 3,
+observed at 3.2-5 Nm) and openpilot disengages. The result still goes through apply_steer_angle_limits_vm, so the
+panda's angle limits are untouched.
 
 Thresholds come from 80 min of logged EPAS frames: resting hands on a straight stay under 0.4-0.7 Nm (p99), but read
-1.3-2 Nm (p95) while openpilot turns the wheel, so entry needs a still wheel. Replayed over 2.1 h of drives, 1.0 Nm for
-0.1 s enters on every push that peaked at 1.5 Nm or more and on none under 1.2 Nm.
+1.3-2 Nm (p95) while openpilot turns the wheel, so entry from a moving wheel needs a firmer push. Replayed over 2.1 h of
+drives, 1.0 Nm for 0.1 s enters on every still-wheel push that peaked at 1.5 Nm or more and on none under 1.2 Nm.
 """
 import numpy as np
 
@@ -46,6 +47,11 @@ TURN_RATE_LEAD_MAX = 15.0  # deg
 # Well into a turn below HELP_MAX_SPEED, a push either way is the driver steering it (unwinding the exit or tightening it),
 # blinker or not: all 4 turn drops on 2026-11-29 were exits, the blinker already self-cancelled, the wheel unwinding at 100-300 deg/s.
 TURN_WHEEL_ANGLE = 90.0  # deg
+# Resist: holding back a wheel the model is turning (an oversteer, a lurch toward a side road). Across 1.0 h of drives to
+# 2026-12-01, every rack abort from a push against the wheel's motion held 1.5 Nm for 0.1 s first, 0.16-2 s before the abort;
+# only 6 other pushes did, so resting hands dragging on the model's turns stay under it.
+RESIST_TORQUE_ON = 1.5  # Nm
+RESIST_ENTRY_TIME = 0.1  # s
 TORQUE_TO_ANGLE_SIGN = 1.0  # positive steeringTorque turns steeringAngleDeg up (both negated EPAS signals; confirmed 2026-11-28)
 
 
@@ -55,6 +61,7 @@ class CoopSteering:
     self.blend = 0.0
     self._held = 0.0
     self._help_held = 0.0
+    self._resist_held = 0.0
     self._engaged = False
     self.turn_push = False
     self._angle_prev: float | None = None
@@ -69,14 +76,17 @@ class CoopSteering:
 
     if not lat_active:
       # the toggle is latched here, so flipping it mid-drive takes effect at the next engage
-      self.enabled, self.blend, self._held, self._help_held, self._engaged = toggle, 0.0, 0.0, 0.0, False
+      self.enabled, self.blend, self._held, self._help_held, self._resist_held, self._engaged = toggle, 0.0, 0.0, 0.0, 0.0, False
       return model_angle
     if not self.enabled:
       return model_angle
 
     torque = abs(driver_torque)
     self._held = self._held + DT if torque >= TORQUE_ON else 0.0
-    helping = abs(self._rate.x) >= STILL_RATE and np.sign(self._rate.x) == TORQUE_TO_ANGLE_SIGN * np.sign(driver_torque)
+    moving = abs(self._rate.x) >= STILL_RATE
+    helping = moving and np.sign(self._rate.x) == TORQUE_TO_ANGLE_SIGN * np.sign(driver_torque)
+    resisting = moving and np.sign(self._rate.x) == -TORQUE_TO_ANGLE_SIGN * np.sign(driver_torque)
+    self._resist_held = self._resist_held + DT if (resisting and torque >= RESIST_TORQUE_ON) else 0.0
     in_turn = abs(measured_angle) > TURN_WHEEL_ANGLE and v_ego < HELP_MAX_SPEED
     self.turn_push = in_turn or (turn_dir != 0 and TORQUE_TO_ANGLE_SIGN * np.sign(driver_torque) == turn_dir)
     help_on, help_time = (TURN_HELP_TORQUE_ON, TURN_HELP_ENTRY_TIME) if self.turn_push else (HELP_TORQUE_ON, HELP_ENTRY_TIME)
@@ -84,7 +94,7 @@ class CoopSteering:
     if not self._engaged and v_ego > MIN_SPEED:
       still_entry = self._held >= ENTRY_TIME and abs(self._rate.x) < STILL_RATE
       help_entry = self._help_held >= help_time and v_ego < HELP_MAX_SPEED
-      self._engaged = still_entry or help_entry
+      self._engaged = still_entry or help_entry or self._resist_held >= RESIST_ENTRY_TIME
 
     if self._engaged and torque >= TORQUE_OFF:
       want = float(np.clip((torque - TORQUE_ON) / (TORQUE_FULL - TORQUE_ON), 0.0, 1.0))

@@ -36,11 +36,22 @@ def test_toggle_waits_for_the_next_engage():
   assert coop.blend > 0.0
 
 
-def test_hands_resisting_an_openpilot_turn_do_not_enter():
+def test_light_hands_dragging_on_an_openpilot_turn_do_not_enter():
   for speed in (5.0, SPEED):
     coop = engaged_coop()
-    out, _ = run(coop, 200, model=10.0, torque=-1.8, rate=20.0, speed=speed)  # wheel turning +20 deg/s, hands holding it back
+    out, _ = run(coop, 200, model=10.0, torque=-1.3, rate=20.0, speed=speed)  # wheel turning +20 deg/s, resting hands
     assert out == 10.0 and coop.blend == 0.0
+
+
+def test_holding_back_an_oversteering_turn_enters_at_any_speed_and_eases_the_rack():
+  for speed in (5.0, SPEED):
+    coop = engaged_coop()
+    run(coop, int(coop_steering.RESIST_ENTRY_TIME / DT) - 1, model=30.0, angle=20.0, torque=-1.8, rate=20.0, speed=speed)
+    assert coop.blend == 0.0  # a brief jab is not a hold
+    out, angle = run(coop, int(BLEND_IN_TIME / DT) + 2, model=30.0, angle=20.0, torque=-1.8, rate=20.0, speed=speed)
+    assert coop.blend > 0.5 and out < angle  # the rack now sits behind the wheel, with the hands, not 10 deg ahead
+    out, _ = run(coop, int((RELEASE_TIME + 0.1) / DT), model=30.0, angle=angle)
+    assert out == 30.0  # let go: back to the model
 
 
 def test_pushing_with_a_turning_wheel_enters_only_at_low_speed_after_a_firm_push():
