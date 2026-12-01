@@ -18,6 +18,9 @@ COOP_BRAKE_MOVING_SPEED = 2.0  # m/s
 # last set speed this drive (or 25 mph); the stalk adjusts it before lifting off.
 COOP_LAUNCH_MAX_SPEED = 0.3  # m/s
 COOP_LAUNCH_DEFAULT_MPH = 25
+# Lifting off at a stop sign or junction with the blinker on is pulling into a turn or onto a road: the set speed drops to
+# this, and the driver raises it with the stalk. Slow and annoying beats launching at 25 mph into a sharp 90-degree turn.
+COOP_TURN_LAUNCH_MPH = 5
 
 
 class PreAPEngagement:
@@ -90,9 +93,10 @@ class PreAPEngagement:
   def process_buttons(self, cruise_buttons, prev_cruise_buttons, curr_time_ms,
                       v_ego, speed_units, use_pedal, pedal_long_allowed,
                       long_control_allowed, real_brake_pressed, di_cruise_state="OFF",
-                      coop_brake=False, a_ego=0.0, coop_launch=False):
+                      coop_brake=False, a_ego=0.0, coop_launch=False, turn_signal=False):
     """coop_brake: the toggle is on, Experimental is on and openpilot was slowing; read on the press frame.
-    coop_launch: the same toggle, with a stalk engage while braking at a standstill."""
+    coop_launch: the same toggle, with a stalk engage while braking at a standstill.
+    turn_signal: exactly one blinker is on."""
     button_events = []
     long_control_allowed = long_control_allowed and (not use_pedal or not real_brake_pressed)
 
@@ -162,7 +166,8 @@ class PreAPEngagement:
           carlog.debug("BRAKE held — dropping longitudinal")
           self._drop_longitudinal_keep_lateral()
       elif self.coop_brake_paused:
-        self._update_coop_brake_pause(real_brake_pressed, curr_time_ms, v_ego, a_ego, pedal_long_allowed)
+        self._update_coop_brake_pause(real_brake_pressed, curr_time_ms, v_ego, a_ego, pedal_long_allowed,
+                                      turn_signal, speed_units)
     else:
       self.coop_brake_paused = False
     self.preap_brake_pressed_prev = real_brake_pressed
@@ -172,7 +177,8 @@ class PreAPEngagement:
 
     return button_events
 
-  def _update_coop_brake_pause(self, real_brake_pressed, curr_time_ms, v_ego, a_ego, pedal_long_allowed):
+  def _update_coop_brake_pause(self, real_brake_pressed, curr_time_ms, v_ego, a_ego, pedal_long_allowed,
+                               turn_signal=False, speed_units="MPH"):
     if not self.cruiseEnabled or self.enableLongControl or not self.enableJustCC:
       self.coop_brake_paused = False  # cancelled, re-engaged by the stalk, or disengaged meanwhile
     elif real_brake_pressed:
@@ -186,6 +192,9 @@ class PreAPEngagement:
     else:
       self.coop_brake_paused = False
       if pedal_long_allowed and not self.pedal_unavailable:
+        if turn_signal and v_ego < COOP_BRAKE_MOVING_SPEED:
+          speed_uom_kph = CV.MPH_TO_KPH if speed_units == "MPH" else 1.0
+          self.pedal_speed_kph = min(self.pedal_speed_kph, round(COOP_TURN_LAUNCH_MPH * CV.MPH_TO_KPH / speed_uom_kph) * speed_uom_kph)
         carlog.debug("BRAKE released — resuming co-op longitudinal at %.1f kph", self.pedal_speed_kph)
         self.enableLongControl = True
         self.enableJustCC = False

@@ -301,13 +301,30 @@ class TestCoopBraking(unittest.TestCase):
     self.set_kph = self.eng.pedal_speed_kph
     self.assertTrue(self.eng.enableLongControl and self.set_kph > 0)
 
-  def step(self, brake=False, coop=False, v=10.0, a=-1.0, buttons=0, dt=10):
+  def step(self, brake=False, coop=False, v=10.0, a=-1.0, buttons=0, dt=10, turn=False):
     self.t += dt
     prev = getattr(self, '_prev_buttons', 0)
     self._prev_buttons = buttons
     self.eng.process_buttons(cruise_buttons=buttons, prev_cruise_buttons=prev, curr_time_ms=self.t, v_ego=v,
                              speed_units="KPH", use_pedal=True, pedal_long_allowed=True, long_control_allowed=True,
-                             real_brake_pressed=brake, coop_brake=coop, a_ego=a)
+                             real_brake_pressed=brake, coop_brake=coop, a_ego=a, turn_signal=turn)
+
+  def test_lifting_off_at_a_stop_with_the_blinker_on_resumes_at_turn_speed(self):
+    self.step(brake=True, coop=True)
+    for _ in range(300):
+      self.step(brake=True, v=0.0, a=0.0, turn=True)
+    self.step(v=0.0, a=0.0, turn=True)
+    self.assertTrue(self.eng.enableLongControl)
+    self.assertEqual(self.eng.pedal_speed_kph, 8.0)  # 5 mph in whole km/h
+
+  def test_the_blinker_while_still_rolling_or_no_blinker_at_a_stop_keeps_the_set_speed(self):
+    for v, turn in ((5.0, True), (0.0, False)):
+      self.setUp()
+      self.step(brake=True, coop=True)
+      self.step(brake=True, v=v, a=0.0, turn=turn)
+      self.step(v=v, a=0.0, turn=turn)
+      self.assertTrue(self.eng.enableLongControl)
+      self.assertEqual(self.eng.pedal_speed_kph, self.set_kph)
 
   def test_press_in_window_pauses_and_release_resumes_the_set_speed(self):
     self.step(brake=True, coop=True)
@@ -365,12 +382,12 @@ class TestCoopLaunch(unittest.TestCase):
     self.eng = PreAPEngagement(double_pull_enabled=double_pull, double_pull_window_ms=750)
     self.t, self._prev = 1000, 0
 
-  def step(self, buttons=0, brake=True, v=0.0, launch=True, dt=10, units="MPH"):
+  def step(self, buttons=0, brake=True, v=0.0, launch=True, dt=10, units="MPH", turn=False):
     self.t += dt
     main_edge = buttons == 2 and self._prev != 2
     self.eng.process_buttons(cruise_buttons=buttons, prev_cruise_buttons=self._prev, curr_time_ms=self.t, v_ego=v,
                              speed_units=units, use_pedal=True, pedal_long_allowed=True, long_control_allowed=True,
-                             real_brake_pressed=brake, a_ego=0.0, coop_launch=launch and main_edge and brake)
+                             real_brake_pressed=brake, a_ego=0.0, coop_launch=launch and main_edge and brake, turn_signal=turn)
     self._prev = buttons
 
   def pull(self, **kw):
@@ -386,6 +403,16 @@ class TestCoopLaunch(unittest.TestCase):
     self.step(brake=False)
     self.assertTrue(self.eng.enableLongControl)
     self.assertAlmostEqual(self.eng.pedal_speed_kph, 25 * 1.609344, places=3)
+
+  def test_engage_at_a_stop_sign_with_the_blinker_on_lifts_off_at_5_mph(self):
+    self.make()
+    self.pull(turn=True)
+    self.step(brake=False, turn=True)
+    self.assertTrue(self.eng.enableLongControl)
+    self.assertAlmostEqual(self.eng.pedal_speed_kph, 5 * 1.609344, places=3)
+    self.step(buttons=4, brake=False, v=2.2, turn=True, dt=1000)  # second detent up once rolling: +5 mph
+    self.step(brake=False, v=2.2, turn=True)
+    self.assertAlmostEqual(self.eng.pedal_speed_kph, 10 * 1.609344, places=3)
 
   def test_the_last_set_speed_this_drive_is_reused(self):
     self.make()
