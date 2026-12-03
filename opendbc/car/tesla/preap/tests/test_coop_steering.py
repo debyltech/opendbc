@@ -133,7 +133,9 @@ def test_a_nudge_on_a_straight_follows_the_wheel_without_a_step():
   for _ in range(int(BLEND_IN_TIME / DT) + 1):
     full = coop.update(0.0, 5.0, TORQUE_FULL, SPEED, True, True)
   assert full > 5.0
-  assert coop.update(0.0, -5.0, -TORQUE_FULL, SPEED, True, True) < -5.0
+  for _ in range(25):  # the lead follows the push direction once the reversed push holds (torque is smoothed)
+    out = coop.update(0.0, -5.0, -TORQUE_FULL, SPEED, True, True)
+  assert out < -5.0
 
 
 def test_release_hands_back_to_the_model_within_the_release_time():
@@ -158,7 +160,18 @@ def test_pushing_the_way_the_model_already_steers_never_holds_it_back():
   run(coop, 60, model=10.0, angle=5.0, torque=TORQUE_FULL)
   assert coop.blend == 1.0
   assert coop.update(10.0, 5.0, TORQUE_FULL, SPEED, True, True) == 10.0  # model is ahead in the push direction
-  assert coop.update(10.0, 5.0, -TORQUE_FULL, SPEED, True, True) < 5.0  # pushing against it still follows the hands
+  for _ in range(25):  # pushing against it (held, as the torque is smoothed) still follows the hands
+    out = coop.update(10.0, 5.0, -TORQUE_FULL, SPEED, True, True)
+  assert out < 5.0
+
+
+def test_a_torque_flip_for_one_sample_does_not_flip_the_target():
+  # tight turns: the raw torque flipped sign every ~0.1 s with the rack and the target jumped 30-40 deg (route 78)
+  coop = engaged_coop()
+  run(coop, 60, model=40.0, angle=10.0, torque=TORQUE_FULL)
+  steady = coop.update(40.0, 10.0, TORQUE_FULL, SPEED, True, True)
+  flipped = [coop.update(40.0, 10.0, -TORQUE_FULL, SPEED, True, True) for _ in range(2)]
+  assert all(abs(f - steady) < 2.0 for f in flipped)
 
 
 def test_a_light_push_toward_the_blinker_enters_a_turn_quickly():
@@ -217,3 +230,18 @@ def test_unwinding_a_turn_after_the_blinker_cancels_still_enters_quickly_and_lea
   assert not unwind(250.0, speed=HELP_MAX_SPEED + 1.0)[0]._engaged
   coop, ahead = unwind(250.0, torque=-TORQUE_FULL, frames=40)
   assert coop.turn_push and ahead < -RATE_LEAD_MAX - 1.0  # leads the unwind further than outside a turn
+
+
+def _hard_yank(flexible):
+  # route 7a t=105: a sudden 4.4 Nm yank at 29 mph; strict waits out entry and blend-in, flexible gives way at once
+  coop = coop_steering.CoopSteering()
+  coop.update(0.0, 0.0, 0.0, SPEED, False, True, flexible=flexible)
+  run(coop, 25)
+  return coop.update(0.0, 0.0, 3.0, SPEED, True, True), coop.blend
+
+
+def test_flexible_gives_way_at_once_to_a_hard_push():
+  out, blend = _hard_yank(flexible=True)
+  assert blend == 1.0 and out > 0.0
+  _, blend = _hard_yank(flexible=False)
+  assert blend == 0.0

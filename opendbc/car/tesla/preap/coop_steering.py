@@ -56,6 +56,13 @@ RESIST_ENTRY_TIME = 0.1  # s
 # TORQUE_FULL); it steers the driver's way only past TORQUE_FULL, or once the wheel turns the driver's way. A still-wheel
 # entry is a resist too when the model sits this far the other way: 95% of nudges enter within 3 deg of it, resists 6-64.
 RESIST_GAP = 5.0  # deg
+# The lead and the "the driver pushes the model's way" check use a smoothed torque: in tight turns the raw torque flipped
+# sign every ~0.1 s with the rack, the target jumped between the model and the wheel (30-40 deg apart) and the fight grew
+# until the EPAS aborted (routes 78 t=161, 7a t=48). Entry and release still use the raw torque.
+TORQUE_TAU = 0.15  # s
+# Flexible mode (NAPCoopSteerMode=1): past this the rack gives way at once (no entry hold, no blend-in, lead even when
+# holding back), to stay under the EPAS hands-on abort at ~3.5-4 Nm.
+FLEX_YIELD_TORQUE = 2.5  # Nm
 TORQUE_TO_ANGLE_SIGN = 1.0  # positive steeringTorque turns steeringAngleDeg up (both negated EPAS signals; confirmed 2026-11-28)
 
 
@@ -71,17 +78,23 @@ class CoopSteering:
     self.turn_push = False
     self._angle_prev: float | None = None
     self._rate = FirstOrderFilter(0.0, 0.1, DT)
+    self._torque = FirstOrderFilter(0.0, TORQUE_TAU, DT)
+    self._push_sign = 0.0  # last firm push direction; held through light torque so a release eases back without a snap
+    self.flexible = False
 
   def update(self, model_angle: float, measured_angle: float, driver_torque: float, v_ego: float,
-             lat_active: bool, toggle: bool, turn_dir: int = 0) -> float:
+             lat_active: bool, toggle: bool, turn_dir: int = 0, flexible: bool = False) -> float:
     """turn_dir: +1/-1 for a blinker toward positive/negative steering angle below HELP_MAX_SPEED, else 0."""
     rate = 0.0 if self._angle_prev is None else (measured_angle - self._angle_prev) / DT
     self._angle_prev = measured_angle
     self._rate.update(rate)
+    smooth_torque = self._torque.update(driver_torque)
 
     if not lat_active:
       # the toggle is latched here, so flipping it mid-drive takes effect at the next engage
       self.enabled, self.blend, self._held, self._help_held, self._resist_held, self._engaged = toggle, 0.0, 0.0, 0.0, 0.0, False
+      self.flexible = flexible
+      self._push_sign = 0.0
       self._resisting = False
       return model_angle
     if not self.enabled:
@@ -104,7 +117,10 @@ class CoopSteering:
       self._engaged = still_entry or help_entry or resist_entry
       model_against = np.sign(driver_torque) * (model_angle - measured_angle) <= -RESIST_GAP
       self._resisting = resist_entry or (still_entry and not help_entry and model_against)
-    if helping or not self._engaged:
+    yielding = self.flexible and torque >= FLEX_YIELD_TORQUE and v_ego > MIN_SPEED
+    if yielding:
+      self._engaged, self.blend = True, 1.0
+    if helping or not self._engaged or yielding:
       self._resisting = False  # the wheel turning the driver's way is steering, not holding back
 
     if self._engaged and torque >= TORQUE_OFF:
@@ -117,12 +133,15 @@ class CoopSteering:
         self._engaged = False
 
     lead_from = TORQUE_FULL if self._resisting else TORQUE_ON
-    lead = TORQUE_TO_ANGLE_SIGN * np.sign(driver_torque) * LEAD_DEG_PER_NM * max(0.0, torque - lead_from)
+    lead_torque = driver_torque if yielding else smooth_torque  # a hard push is decisive: no smoothing delay
+    lead = TORQUE_TO_ANGLE_SIGN * np.sign(lead_torque) * LEAD_DEG_PER_NM * max(0.0, abs(lead_torque) - lead_from)
     follow = measured_angle + lead
     if self._engaged and helping:
       lead_time, lead_max = (TURN_RATE_LEAD_TIME, TURN_RATE_LEAD_MAX) if self.turn_push else (RATE_LEAD_TIME, RATE_LEAD_MAX)
       follow += float(np.clip(self._rate.x * lead_time, -lead_max, lead_max))
     # pushing the way the model already steers further: never hold the rack back behind it (7 of 20 drops on 2026-11-28)
-    if np.sign(driver_torque) * (model_angle - follow) > 0:
+    if abs(smooth_torque) >= TORQUE_OFF:
+      self._push_sign = float(np.sign(smooth_torque))
+    if self._push_sign * (model_angle - follow) > 0:
       follow = model_angle
     return float((1.0 - self.blend) * model_angle + self.blend * follow)
