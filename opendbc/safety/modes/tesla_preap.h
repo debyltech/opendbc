@@ -81,6 +81,8 @@ void can_set_checksum(CANPacket_t *packet);
 #define PREAP_FLAG_RADAR_BEHIND_NOSECONE 4U
 #define PREAP_FLAG_PEDAL_BUS_ZERO       (1U << 5)
 #define PREAP_FLAG_PEDAL_CALIBRATION    (1U << 6)
+// Flexible co-op steering: an EPAS hands-on abort pauses steering (host side) instead of dropping controls
+#define PREAP_FLAG_COOP_FLEXIBLE        (1U << 7)
 #define PREAP_HANDS_ON_DISENGAGE_LEVEL  2
 #define PREAP_CALIBRATION_SOURCE_TIMEOUT_US 1000000U
 #define PREAP_CALIBRATION_STANDSTILL_CENTI_KPH 180U  // 1.8 kph == 0.5 m/s; independent of driving 0.5 kph
@@ -92,6 +94,7 @@ void can_set_checksum(CANPacket_t *packet);
 static bool preap_enable_pedal = false;
 static bool preap_radar_emulation = false;
 static bool preap_pedal_calibration = false;
+static bool preap_coop_flexible = false;
 static uint8_t preap_pedal_bus = 2U;
 
 static int preap_pedal_can = -1;
@@ -603,7 +606,7 @@ static void tesla_preap_rx_hook(const CANPacket_t *msg) {
     // Error codes 6/7/8 = EPAS request validators rejected angle/rate, 9 = safety layer.
     // All indicate the EPAS stopped steering — driver must be notified immediately.
     bool epas_rejecting = (eac_status == 0) && (eac_error_code >= 6) && (eac_error_code <= 9);
-    steering_disengage = (hands_on_level >= PREAP_HANDS_ON_DISENGAGE_LEVEL) || epas_rejecting;
+    steering_disengage = (!preap_coop_flexible && (hands_on_level >= PREAP_HANDS_ON_DISENGAGE_LEVEL)) || epas_rejecting;
 
     // Re-arm fix: force cruise_engaged_prev reset on steering disengage
     // so next stalk pull creates a clean rising edge
@@ -890,6 +893,7 @@ static safety_config tesla_preap_init(uint16_t param) {
   preap_enable_pedal = GET_FLAG(param, PREAP_FLAG_ENABLE_PEDAL) && !preap_pedal_calibration && !mixed_calib;
   preap_radar_emulation = GET_FLAG(param, PREAP_FLAG_RADAR_EMULATION) && !preap_pedal_calibration && !mixed_calib;
   preap_pedal_bus = GET_FLAG(param, PREAP_FLAG_PEDAL_BUS_ZERO) ? 0U : 2U;
+  preap_coop_flexible = GET_FLAG(param, PREAP_FLAG_COOP_FLEXIBLE);
 
   preap_gear = 4;
   preap_gear_prev = 4;

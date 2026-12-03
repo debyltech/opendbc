@@ -97,7 +97,7 @@ class CarController(CarControllerBase):
     actuators = CC.actuators
     can_sends = []
 
-    lat_active = CC.latActive and CS.hands_on_level < 3
+    lat_active = CC.latActive and CS.hands_on_level < 3 and not CS.coop_steer_paused
 
     if self.frame % 2 == 0:
       # toggle read only while steering is inactive: the controller latches it at engage
@@ -105,7 +105,8 @@ class CarController(CarControllerBase):
       if CS.out.leftBlinker != CS.out.rightBlinker and CS.out.vEgoRaw < HELP_MAX_SPEED:
         turn_dir = 1 if CS.out.leftBlinker else -1  # left is positive steering angle
       target = self.coop.update(actuators.steeringAngleDeg, CS.out.steeringAngleDeg, CS.out.steeringTorque, CS.out.vEgoRaw,
-                                lat_active, not lat_active and nap_conf.coop_steering, turn_dir)
+                                lat_active, not lat_active and nap_conf.coop_steering, turn_dir,
+                                flexible=CS.coop_steer_mode == 1)
       fast_rack = self.coop.blend > 0.0 and self.coop.turn_push and CS.out.vEgoRaw < CoopTurnParams.COOP_FAST_RACK_SPEED
       self.apply_angle_last = apply_steer_angle_limits_vm(target, self.apply_angle_last, CS.out.vEgoRaw, CS.out.steeringAngleDeg,
                                                           lat_active, CoopTurnParams if fast_rack else CarControllerParams, self.VM)

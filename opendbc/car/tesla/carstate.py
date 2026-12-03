@@ -8,6 +8,7 @@ from opendbc.car.tesla.preap.nap_conf import nap_conf
 from opendbc.car.tesla.preap.engagement import PreAPEngagement
 from opendbc.car.tesla.preap.pedal_feedback import PedalFeedback
 from opendbc.car.tesla.preap.carstate import update_preap, get_preap_can_parsers
+from opendbc.car.tesla.preap.interface import PREAP_FLAG_COOP_FLEXIBLE
 
 
 class CarState(CarStateBase):
@@ -62,6 +63,10 @@ class CarState(CarStateBase):
       self.longCtrlEvent = None
       self.preap_cc_cancel_needed = False
       self.preap_cc_engage_needed = False
+      # fixed at fingerprint, like the panda's copy of the flag: a mid-drive change would mismatch the two
+      self.coop_steer_mode = int(any(cfg.safetyParam & PREAP_FLAG_COOP_FLEXIBLE for cfg in CP.safetyConfigs))
+      self.coop_steer_paused = False  # flexible co-op: hands-on EPAS abort, carcontroller holds lat off
+      self.coop_steer_hands_ms = 0
 
       self.pedal = PedalFeedback()
       self.pedal_interceptor_value = 0.0

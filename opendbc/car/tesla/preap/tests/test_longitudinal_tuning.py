@@ -8,6 +8,7 @@ from opendbc.car.tesla.preap import interface
 
 def test_pedal_params_leave_generic_outer_feedback_disabled(monkeypatch):
   pedal_conf = SimpleNamespace(
+    coop_steer_mode=0,
     use_pedal=True,
     radar_enabled=False,
   )

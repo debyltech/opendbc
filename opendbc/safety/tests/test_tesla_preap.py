@@ -15,6 +15,7 @@ PREAP_FLAG_RADAR_EMULATION = 2
 PREAP_FLAG_RADAR_BEHIND_NOSECONE = 4
 PREAP_FLAG_PEDAL_BUS_ZERO = 1 << 5
 PREAP_FLAG_PEDAL_CALIBRATION = 1 << 6
+PREAP_FLAG_COOP_FLEXIBLE = 1 << 7
 
 # Stalk lever positions from tesla_preap.h
 STALK_FWD_CANCEL = 1
@@ -455,6 +456,30 @@ class TestTeslaPreAPSteeringOnly(TeslaPreAPTestBase, unittest.TestCase):
     self.safety.safety_tick()
     self.assertTrue(self.safety.safety_config_valid(),
                     "rx_checks must stay valid without a pedal installed")
+
+
+class TestTeslaPreAPCoopFlexible(TestTeslaPreAPSteeringOnly):
+  """Flexible co-op steering: hands-on pauses steering host-side; panda keeps controls."""
+
+  def _setup_safety_hooks(self):
+    self.safety.set_safety_hooks(CarParams.SafetyModel.teslaPreap, PREAP_FLAG_COOP_FLEXIBLE)
+    self.safety.init_tests()
+
+  def test_steering_disengage_hands_on(self):
+    self._rx(self._pcm_status_msg(True))
+    for level in (2, 3, 0):
+      self._rx(self._angle_meas_msg(0, hands_on_level=level))
+      self.assertTrue(self.safety.get_controls_allowed(), f"hands_on_level={level}")
+
+  def test_stalk_rearm_after_steering_disengage(self):
+    # EPAS rejects still disengage in flexible mode, and a stalk pull re-arms
+    self._rx(self._pcm_status_msg(True))
+    self._rx(self._angle_meas_msg(0, eac_status=0, eac_error_code=6))
+    self.assertFalse(self.safety.get_controls_allowed())
+    self.assertFalse(self.safety.get_cruise_engaged_prev())
+    self._rx(self._angle_meas_msg(0))
+    self._rx(self._pcm_status_msg(True))
+    self.assertTrue(self.safety.get_controls_allowed())
 
 
 class TestTeslaPreAPWithPedal(TeslaPreAPTestBase, unittest.TestCase):

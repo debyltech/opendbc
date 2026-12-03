@@ -16,6 +16,7 @@ from opendbc.car import CanData
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.tesla.preap.nap_conf import nap_conf
+from opendbc.car.tesla.preap.interface import PREAP_FLAG_COOP_FLEXIBLE
 
 
 class TestPreAPCarStateUpdate(unittest.TestCase):
@@ -25,12 +26,13 @@ class TestPreAPCarStateUpdate(unittest.TestCase):
     address, dat, bus = CANPacker("tesla_preap").make_can_msg(message, 0, values)
     return [(1, [CanData(address, dat, bus)])]
 
-  def _make_interface(self):
+  def _make_interface(self, coop_steer_mode=0):
     CarInterface = interfaces["TESLA_MODEL_S_PREAP"]
-    CP = CarInterface.get_params("TESLA_MODEL_S_PREAP",
-                                 {i: {} for i in range(8)},
-                                 [],
-                                 alpha_long=False, is_release=False, docs=False)
+    with patch.object(type(nap_conf), "coop_steer_mode", new_callable=PropertyMock, return_value=coop_steer_mode):
+      CP = CarInterface.get_params("TESLA_MODEL_S_PREAP",
+                                   {i: {} for i in range(8)},
+                                   [],
+                                   alpha_long=False, is_release=False, docs=False)
     return CarInterface(CP)
 
   def test_update_runs_without_crashing(self):
@@ -91,7 +93,6 @@ class TestPreAPCarStateUpdate(unittest.TestCase):
 
   def test_pedal_long_active_reports_accepted_authority_not_request_intent(self):
     CI = self._make_interface()
-    CI.CS.engagement.cruiseEnabled = True
     CI.CS.engagement.enableLongControl = True
     CI.CS.pedal_authority_active = False
 
@@ -126,6 +127,46 @@ class TestPreAPCarStateUpdate(unittest.TestCase):
         })
         CS = CI.update(packets)
         self.assertEqual(CS.steeringDisengage, should_disengage)
+
+  def _epas_step(self, CI, t_ms, hands_on_level=0, torque=0.0, eac_status=1, eac_error_code=0):
+    packets = self._can_packet("EPAS_sysStatus", {
+      "EPAS_handsOnLevel": hands_on_level,
+      "EPAS_torsionBarTorque": torque,
+      "EPAS_eacStatus": eac_status,
+      "EPAS_eacErrorCode": eac_error_code,
+    })
+    with patch("opendbc.car.tesla.preap.carstate._current_time_millis", return_value=t_ms):
+      return CI.update(packets)
+
+  def test_strict_mode_hands_on_abort_disengages(self):
+    CI = self._make_interface()
+    CS = self._epas_step(CI, 1000, hands_on_level=3, torque=4.0, eac_status=0, eac_error_code=3)
+    self.assertTrue(CS.steeringDisengage)
+    self.assertFalse(CI.CS.coop_steer_paused)
+
+  def test_flexible_mode_hands_on_abort_pauses_until_released(self):
+    CI = self._make_interface(coop_steer_mode=1)
+    self.assertTrue(CI.CP.safetyConfigs[0].safetyParam & PREAP_FLAG_COOP_FLEXIBLE)
+    CS = self._epas_step(CI, 1000, hands_on_level=3, torque=4.0, eac_status=0, eac_error_code=3)
+    self.assertFalse(CS.steeringDisengage)
+    self.assertTrue(CI.CS.coop_steer_paused)
+
+    # hands-on level drops but the driver still holds the wheel
+    CS = self._epas_step(CI, 2000, hands_on_level=1, torque=1.5)
+    self.assertTrue(CI.CS.coop_steer_paused)
+
+    # let go: the pause holds for 0.5 s, then clears
+    self._epas_step(CI, 2010, torque=0.2)
+    self._epas_step(CI, 2400, torque=0.2)
+    self.assertTrue(CI.CS.coop_steer_paused)
+    CS = self._epas_step(CI, 2510, torque=0.2)
+    self.assertFalse(CI.CS.coop_steer_paused)
+    self.assertFalse(CS.steeringDisengage)
+
+  def test_flexible_mode_epas_rejecting_still_disengages(self):
+    CI = self._make_interface(coop_steer_mode=1)
+    CS = self._epas_step(CI, 1000, eac_status=0, eac_error_code=9)
+    self.assertTrue(CS.steeringDisengage)
 
   def test_cluster_speed_uses_dash_signal(self):
     digital_speed = 42

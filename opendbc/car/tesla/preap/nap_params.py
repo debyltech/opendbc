@@ -43,6 +43,8 @@ class NAPParamKeys:
 
   # Steering
   COOP_STEERING = "NAPCoopSteering"
+  # 0 strict: an EPAS hands-on abort disengages; 1 flexible: steering pauses and resumes once the driver lets go
+  COOP_STEER_MODE = "NAPCoopSteerMode"
   LANE_CHANGE_BLINKER = "NAPLaneChangeBlinker"  # openpilot holds the turn signal through a lane change
   BRAKE_FACTOR = "NAPBrakeFactor"
 
@@ -74,6 +76,7 @@ DEFAULTS = {
   NAPParamKeys.RADAR_POSITION: 0,
   NAPParamKeys.IBOOSTER_ENABLED: False,
   NAPParamKeys.COOP_BRAKING: False,
+  NAPParamKeys.COOP_STEER_MODE: 0,
   NAPParamKeys.BRAKE_FACTOR: 1.0,
   NAPParamKeys.FORCE_PRE_AP: False,
 }

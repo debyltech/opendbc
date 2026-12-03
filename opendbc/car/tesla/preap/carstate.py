@@ -12,6 +12,8 @@ from opendbc.car.tesla.preap.nap_conf import nap_conf, PEDAL_DI_PRESSED
 # Pre-AP door signal names from GTW_carState
 _DOORS = ("DOOR_STATE_FL", "DOOR_STATE_FR", "DOOR_STATE_RL", "DOOR_STATE_RR", "DOOR_STATE_FrontTrunk", "BOOT_STATE")
 HANDS_ON_DISENGAGE_LEVEL = 2
+COOP_PAUSE_RELEASE_TORQUE = 1.0  # Nm
+COOP_PAUSE_RELEASE_MS = 500
 
 
 def _current_time_millis():
@@ -60,7 +62,15 @@ def update_preap(cs, can_parsers):
     "EAC_ERROR_HIGH_ANGLE_REQ", "EAC_ERROR_HIGH_ANGLE_RATE_REQ",
     "EAC_ERROR_HIGH_ANGLE_SAFETY", "EAC_ERROR_HIGH_ANGLE_RATE_SAFETY",
   )
-  ret.steeringDisengage = cs.hands_on_level >= HANDS_ON_DISENGAGE_LEVEL or epas_rejecting
+  curr_time_ms = _current_time_millis()
+  flexible = cs.coop_steer_mode == 1
+  hands_on = cs.hands_on_level >= HANDS_ON_DISENGAGE_LEVEL
+  # Flexible: the EPAS's own hands-on abort only pauses steering (it is EAC_AVAILABLE again ~0.25 s later);
+  # it resumes once the driver has let go for COOP_PAUSE_RELEASE_MS.
+  if hands_on or abs(ret.steeringTorque) >= COOP_PAUSE_RELEASE_TORQUE:
+    cs.coop_steer_hands_ms = curr_time_ms
+  cs.coop_steer_paused = flexible and (hands_on or (cs.coop_steer_paused and curr_time_ms - cs.coop_steer_hands_ms < COOP_PAUSE_RELEASE_MS))
+  ret.steeringDisengage = (hands_on and not flexible) or epas_rejecting
   cs.engagement.handle_steering_disengage(ret.steeringDisengage)
 
   # Cruise state
@@ -111,7 +121,6 @@ def update_preap(cs, can_parsers):
   cs.cruise_buttons = int(cp_chassis.vl["STW_ACTN_RQ"]["SpdCtrlLvr_Stat"])
   cs.msg_stw_actn_req = copy.copy(cp_chassis.vl["STW_ACTN_RQ"])
 
-  curr_time_ms = _current_time_millis()
   use_pedal = nap_conf.use_pedal
   pedal_factor = float(nap_conf.pedal_factor)
   pedal_transform_valid = math.isfinite(pedal_factor) and abs(pedal_factor) > 1e-6

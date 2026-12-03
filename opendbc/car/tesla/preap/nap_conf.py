@@ -208,6 +208,11 @@ class NAPConf:
     return self._get_param_bool(NAPParamKeys.COOP_STEERING, 'coop_steering')
 
   @property
+  def coop_steer_mode(self):
+    """0 strict, 1 flexible: a hands-on EPAS abort pauses steering instead of disengaging."""
+    return self._get_param_int(NAPParamKeys.COOP_STEER_MODE, 'coop_steer_mode', 0)
+
+  @property
   def coop_braking(self):
     """Co-op braking toggle; only works in Experimental mode."""
     if _PARAMS_AVAILABLE:
