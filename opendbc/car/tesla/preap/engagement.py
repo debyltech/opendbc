@@ -21,6 +21,13 @@ COOP_LAUNCH_DEFAULT_MPH = 25
 # Lifting off at a stop sign or junction with the blinker on is pulling into a turn or onto a road: the set speed drops to
 # this, and the driver raises it with the stalk. Slow and annoying beats launching at 25 mph into a sharp 90-degree turn.
 COOP_TURN_LAUNCH_MPH = 5
+# Lifting off while still moving after a likely turn or exit, pedal cruise doesn't guess a speed: it drops to steering-only
+# with the chime and a double pull sets the current speed. Route 76 (2026-12-02): a 67 mph pause on a rest-area ramp would
+# have lifted off at 45 mph with 72 set. Any one of these counts: a blinker within this long before or during the pause,
+# the wheel past this angle during it, or the set speed this far above the lift-off speed.
+COOP_EXIT_BLINKER_MS = 10000
+COOP_EXIT_WHEEL_DEG = 45.0
+COOP_EXIT_SPEED_DROP_MPH = 20
 
 
 class PreAPEngagement:
@@ -52,6 +59,8 @@ class PreAPEngagement:
     self.prev_steering_disengage = False
     self.coop_brake_paused = False
     self.coop_brake_moving_ms = 0
+    self.coop_pause_wheel_deg = 0.0
+    self.last_turn_signal_ms = -COOP_EXIT_BLINKER_MS - 1
     self.prev_time_ms = 0
     self.last_set_kph = 0.0
 
@@ -93,11 +102,15 @@ class PreAPEngagement:
   def process_buttons(self, cruise_buttons, prev_cruise_buttons, curr_time_ms,
                       v_ego, speed_units, use_pedal, pedal_long_allowed,
                       long_control_allowed, real_brake_pressed, di_cruise_state="OFF",
-                      coop_brake=False, a_ego=0.0, coop_launch=False, turn_signal=False):
+                      coop_brake=False, a_ego=0.0, coop_launch=False, turn_signal=False, steering_angle=0.0):
     """coop_brake: the toggle is on, Experimental is on and openpilot was slowing; read on the press frame.
     coop_launch: the same toggle, with a stalk engage while braking at a standstill.
     turn_signal: exactly one blinker is on."""
     button_events = []
+    if turn_signal:
+      self.last_turn_signal_ms = curr_time_ms
+    if self.coop_brake_paused:
+      self.coop_pause_wheel_deg = max(self.coop_pause_wheel_deg, abs(steering_angle))
     long_control_allowed = long_control_allowed and (not use_pedal or not real_brake_pressed)
 
     # Stalk-spoof intent flags are single-frame events. Clear at the top so
@@ -108,6 +121,11 @@ class PreAPEngagement:
 
     # MAIN button: rising edge only
     if cruise_buttons == CruiseButtons.MAIN and prev_cruise_buttons != CruiseButtons.MAIN:
+      if self.coop_brake_paused:
+        # a pull ends the pause and then does what it always does; lifting off must not re-engage (route 76: it zeroed
+        # the set speed and the lift-off resumed pedal cruise at 0)
+        self.coop_brake_paused = False
+        self.pedal_speed_kph = 0.0
       carlog.debug("STALK MAIN | cruiseEnabled=%s enableLong=%s pending=%s pedal=%s doublePull=%s",
                    self.cruiseEnabled, self.enableLongControl, self.pending_enable,
                    use_pedal, self.enableDoublePull)
@@ -138,6 +156,7 @@ class PreAPEngagement:
       self.pedal_speed_kph = self.last_set_kph or round(COOP_LAUNCH_DEFAULT_MPH * CV.MPH_TO_KPH / speed_uom_kph) * speed_uom_kph
       self.coop_brake_paused = True
       self.coop_brake_moving_ms = 0
+      self.coop_pause_wheel_deg = abs(steering_angle)
       carlog.debug("STALK engage at a stop with the brake held — co-op launch armed at %.1f kph", self.pedal_speed_kph)
 
     if cruise_buttons != prev_cruise_buttons:
@@ -162,6 +181,7 @@ class PreAPEngagement:
           self.pending_enable = False
           self.coop_brake_paused = True
           self.coop_brake_moving_ms = 0
+          self.coop_pause_wheel_deg = abs(steering_angle)
         else:
           carlog.debug("BRAKE held — dropping longitudinal")
           self._drop_longitudinal_keep_lateral()
@@ -191,9 +211,16 @@ class PreAPEngagement:
         self.longCtrlEvent = "pccDisabled"
     else:
       self.coop_brake_paused = False
-      if pedal_long_allowed and not self.pedal_unavailable:
+      speed_uom_kph = CV.MPH_TO_KPH if speed_units == "MPH" else 1.0
+      exit_like = v_ego >= COOP_BRAKE_MOVING_SPEED and (
+        curr_time_ms - self.last_turn_signal_ms <= COOP_EXIT_BLINKER_MS or self.coop_pause_wheel_deg > COOP_EXIT_WHEEL_DEG or
+        self.pedal_speed_kph - v_ego * CV.MS_TO_KPH > COOP_EXIT_SPEED_DROP_MPH * CV.MPH_TO_KPH)
+      if exit_like:
+        carlog.debug("BRAKE released moving after a turn or exit — dropping longitudinal")
+        self.pedal_speed_kph = 0.0
+        self.longCtrlEvent = "pccDisabled"
+      elif pedal_long_allowed and not self.pedal_unavailable:
         if turn_signal and v_ego < COOP_BRAKE_MOVING_SPEED:
-          speed_uom_kph = CV.MPH_TO_KPH if speed_units == "MPH" else 1.0
           self.pedal_speed_kph = min(self.pedal_speed_kph, round(COOP_TURN_LAUNCH_MPH * CV.MPH_TO_KPH / speed_uom_kph) * speed_uom_kph)
         carlog.debug("BRAKE released — resuming co-op longitudinal at %.1f kph", self.pedal_speed_kph)
         self.enableLongControl = True

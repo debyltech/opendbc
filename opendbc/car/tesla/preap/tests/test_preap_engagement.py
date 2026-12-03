@@ -7,7 +7,7 @@ This test verifies that the brake properly drops longitudinal while keeping late
 """
 import unittest
 
-from opendbc.car.tesla.preap.engagement import PreAPEngagement
+from opendbc.car.tesla.preap.engagement import COOP_EXIT_BLINKER_MS, PreAPEngagement
 
 
 class TestPreAPBrakeDisengage(unittest.TestCase):
@@ -290,6 +290,9 @@ if __name__ == "__main__":
   unittest.main()
 
 
+coop_exit_ms = COOP_EXIT_BLINKER_MS
+
+
 class TestCoopBraking(unittest.TestCase):
   """A brake press inside the co-op window pauses pedal long; lifting off resumes at the same set speed."""
 
@@ -301,13 +304,13 @@ class TestCoopBraking(unittest.TestCase):
     self.set_kph = self.eng.pedal_speed_kph
     self.assertTrue(self.eng.enableLongControl and self.set_kph > 0)
 
-  def step(self, brake=False, coop=False, v=10.0, a=-1.0, buttons=0, dt=10, turn=False):
+  def step(self, brake=False, coop=False, v=10.0, a=-1.0, buttons=0, dt=10, turn=False, wheel=0.0):
     self.t += dt
     prev = getattr(self, '_prev_buttons', 0)
     self._prev_buttons = buttons
     self.eng.process_buttons(cruise_buttons=buttons, prev_cruise_buttons=prev, curr_time_ms=self.t, v_ego=v,
                              speed_units="KPH", use_pedal=True, pedal_long_allowed=True, long_control_allowed=True,
-                             real_brake_pressed=brake, coop_brake=coop, a_ego=a, turn_signal=turn)
+                             real_brake_pressed=brake, coop_brake=coop, a_ego=a, turn_signal=turn, steering_angle=wheel)
 
   def test_lifting_off_at_a_stop_with_the_blinker_on_resumes_at_turn_speed(self):
     self.step(brake=True, coop=True)
@@ -317,14 +320,62 @@ class TestCoopBraking(unittest.TestCase):
     self.assertTrue(self.eng.enableLongControl)
     self.assertEqual(self.eng.pedal_speed_kph, 8.0)  # 5 mph in whole km/h
 
-  def test_the_blinker_while_still_rolling_or_no_blinker_at_a_stop_keeps_the_set_speed(self):
-    for v, turn in ((5.0, True), (0.0, False)):
+  def test_no_blinker_at_a_stop_or_a_straight_slowdown_keeps_the_set_speed(self):
+    for v in (0.0, 7.0):
       self.setUp()
       self.step(brake=True, coop=True)
-      self.step(brake=True, v=v, a=0.0, turn=turn)
-      self.step(v=v, a=0.0, turn=turn)
+      self.step(brake=True, v=v, a=0.0, wheel=20.0)
+      self.step(v=v, a=0.0)
       self.assertTrue(self.eng.enableLongControl)
       self.assertEqual(self.eng.pedal_speed_kph, self.set_kph)
+
+  def _lift_off_moving(self, v=5.0, **kw):
+    self.step(brake=True, coop=True)
+    self.step(brake=True, v=v, a=0.0, **kw)
+    self.step(v=v, a=0.0)
+
+  def assert_kicked_out(self):
+    self.assertFalse(self.eng.enableLongControl or self.eng.coop_brake_paused)
+    self.assertEqual(self.eng.pedal_speed_kph, 0.0)
+    self.assertTrue(self.eng.cruiseEnabled)  # steering stays
+    self.step(v=5.0, a=0.0)
+    self.assertFalse(self.eng.enableLongControl)
+
+  def test_lifting_off_while_rolling_with_the_blinker_on_drops_to_steering_only(self):
+    self._lift_off_moving(turn=True)
+    self.assert_kicked_out()
+
+  def test_a_blinker_shortly_before_the_pause_counts_as_an_exit(self):
+    self.step(turn=True)
+    self.step(dt=coop_exit_ms - 500)
+    self._lift_off_moving()
+    self.assert_kicked_out()
+    self.setUp()
+    self.step(turn=True)
+    self.step(dt=coop_exit_ms + 500)
+    self._lift_off_moving()
+    self.assertTrue(self.eng.enableLongControl)  # a lane change long before is not an exit
+
+  def test_a_turned_wheel_during_the_pause_counts_as_a_turn(self):
+    self._lift_off_moving(wheel=-60.0)
+    self.assert_kicked_out()
+
+  def test_lifting_off_far_below_the_set_speed_drops_to_steering_only(self):
+    for lift_v, resumes in ((10.0, False), (20.0, True)):  # set 90 km/h: 36 km/h is 54 below, 72 is 18 below
+      self.eng = PreAPEngagement(double_pull_enabled=False, double_pull_window_ms=750)
+      self.step(buttons=2, v=25.0)
+      self.step(v=25.0)
+      self._lift_off_moving(v=lift_v)
+      self.assertEqual(self.eng.enableLongControl, resumes)
+
+  def test_a_stalk_pull_during_the_pause_ends_it_and_lifting_off_does_not_resume(self):
+    self.step(brake=True, coop=True)
+    self.step(brake=True, buttons=2, v=20.0)
+    self.step(brake=True, v=20.0)
+    self.assertFalse(self.eng.coop_brake_paused)
+    self.step(v=20.0, a=0.0)
+    self.step(v=20.0, a=0.0)
+    self.assertFalse(self.eng.enableLongControl)
 
   def test_press_in_window_pauses_and_release_resumes_the_set_speed(self):
     self.step(brake=True, coop=True)

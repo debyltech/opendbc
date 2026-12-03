@@ -128,7 +128,8 @@ def update_preap(cs, can_parsers):
     cs.cruise_buttons, cs.prev_cruise_buttons, curr_time_ms,
     ret.vEgo, cs.speed_units, use_pedal, pedal_long_allowed,
     long_control_allowed, cs.real_brake_pressed, cs.di_cruise_state,
-    coop_brake=coop_brake, a_ego=ret.aEgo, coop_launch=coop_launch, turn_signal=ret.leftBlinker != ret.rightBlinker)
+    coop_brake=coop_brake, a_ego=ret.aEgo, coop_launch=coop_launch, turn_signal=ret.leftBlinker != ret.rightBlinker,
+    steering_angle=ret.steeringAngleDeg)
   # Suppress brakePressed so generic brake-disengage path doesn't kill lateral
   ret.brakePressed = False
   ret.buttonEvents = button_events
