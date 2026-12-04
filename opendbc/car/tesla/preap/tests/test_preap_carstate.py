@@ -207,6 +207,16 @@ class TestPreAPCarStateUpdate(unittest.TestCase):
         self.assertAlmostEqual(CS.vEgoCluster, expected_speed, places=5)
         self.assertAlmostEqual(CS.cruiseState.speed, expected_speed, places=5)
 
+  def test_map_speed_limit_from_mcu(self):
+    for values, expected in (({"UI_mppSpeedLimit": 55}, 55 * CV.MPH_TO_MS),
+                             ({"UI_mppSpeedLimit": 80, "UI_mapSpeedLimitUnits": 1}, 80 * CV.KPH_TO_MS),
+                             ({"UI_mppSpeedLimit": 55, "UI_gpsNmeaMIA": 1}, 0.0),
+                             ({"UI_mppSpeedLimit": 155}, 0.0),
+                             ({}, 0.0)):
+      with self.subTest(values=values):
+        CS = self._make_interface().update(self._can_packet("UI_gpsVehicleSpeed", values))
+        self.assertAlmostEqual(CS.mapSpeedLimit, expected, places=4)
+
   def test_turn_signal_stalk_state_uses_lever_level(self):
     for lever, expected in ((0, 0), (1, 1), (2, 2), (3, 0)):
       with self.subTest(lever=lever):

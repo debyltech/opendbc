@@ -207,6 +207,13 @@ def update_preap(cs, can_parsers):
   ret.pedalCommandDi = float(getattr(cs, 'pedal_command_di', 0.0))
   ret.pedalAuthorityFailed = bool(cs.engagement.pedal_unavailable)
 
+  # MCU nav map limit, in the car's display units: 0 off the map, 155 (all bits) unknown
+  gps = cp_chassis.vl["UI_gpsVehicleSpeed"]
+  map_limit = gps["UI_mppSpeedLimit"]
+  if gps["UI_gpsNmeaMIA"] or not 0 < map_limit < 155:
+    map_limit = 0
+  ret.mapSpeedLimit = map_limit * (CV.KPH_TO_MS if gps["UI_mapSpeedLimitUnits"] else CV.MPH_TO_MS)
+
   return ret
 
 
@@ -214,6 +221,7 @@ def get_preap_can_parsers(CP):
   chassis_messages = [
     ("ESP_B", 0), ("BrakeMessage", 0), ("DI_state", 0), ("DI_torque2", 0),
     ("GTW_carState", 0), ("STW_ANGLHP_STAT", 0), ("EPAS_sysStatus", 0), ("STW_ACTN_RQ", 0),
+    ("UI_gpsVehicleSpeed", math.nan),  # ~1 Hz from the MCU; absent while it reboots
   ]
   pt_messages = [("DI_torque1", 0), ("ESP_B", 0)]
   party_messages = [("ESP_B", 0)]
