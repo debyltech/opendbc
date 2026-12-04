@@ -217,6 +217,15 @@ class TestPreAPCarStateUpdate(unittest.TestCase):
         CS = self._make_interface().update(self._can_packet("UI_gpsVehicleSpeed", values))
         self.assertAlmostEqual(CS.mapSpeedLimit, expected, places=4)
 
+  def test_map_fleet_speed_only_from_mux_4(self):
+    CI = self._make_interface()
+    fleet = self._can_packet("UI_driverAssistRoadSign", {"UI_roadSign": 4, "UI_medianFleetSpeedMPS": 24.5})
+    self.assertAlmostEqual(CI.update(fleet).mapFleetSpeed, 24.5)
+    other = self._can_packet("UI_driverAssistRoadSign", {"UI_roadSign": 3, "UI_bottomQrtlFleetSpeedMPS": 10.0})
+    self.assertAlmostEqual(CI.update(other).mapFleetSpeed, 24.5)  # held until the next mux 4 frame
+    none = self._can_packet("UI_driverAssistRoadSign", {"UI_roadSign": 4, "UI_medianFleetSpeedMPS": 0})
+    self.assertEqual(CI.update(none).mapFleetSpeed, 0.0)
+
   def test_turn_signal_stalk_state_uses_lever_level(self):
     for lever, expected in ((0, 0), (1, 1), (2, 2), (3, 0)):
       with self.subTest(lever=lever):

@@ -214,6 +214,13 @@ def update_preap(cs, can_parsers):
     map_limit = 0
   ret.mapSpeedLimit = map_limit * (CV.KPH_TO_MS if gps["UI_mapSpeedLimitUnits"] else CV.MPH_TO_MS)
 
+  # 0x238 is multiplexed on UI_roadSign and the parser decodes every signal from every frame: keep mux 4's
+  road_sign = cp_chassis.vl_all["UI_driverAssistRoadSign"]
+  for mux, fleet in zip(road_sign["UI_roadSign"], road_sign["UI_medianFleetSpeedMPS"], strict=True):
+    if mux == 4:
+      cs.map_fleet_speed = fleet
+  ret.mapFleetSpeed = cs.map_fleet_speed
+
   return ret
 
 
@@ -222,6 +229,7 @@ def get_preap_can_parsers(CP):
     ("ESP_B", 0), ("BrakeMessage", 0), ("DI_state", 0), ("DI_torque2", 0),
     ("GTW_carState", 0), ("STW_ANGLHP_STAT", 0), ("EPAS_sysStatus", 0), ("STW_ACTN_RQ", 0),
     ("UI_gpsVehicleSpeed", math.nan),  # ~1 Hz from the MCU; absent while it reboots
+    ("UI_driverAssistRoadSign", math.nan),  # 10 Hz from the MCU, multiplexed
   ]
   pt_messages = [("DI_torque1", 0), ("ESP_B", 0)]
   party_messages = [("ESP_B", 0)]

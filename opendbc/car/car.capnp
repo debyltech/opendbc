@@ -223,6 +223,7 @@ struct CarState {
   enableLongControl @78 :Bool;  # Pre-AP: FSM longitudinal intent; survives gas override
   coopBrakePaused @79 :Bool;  # Pre-AP: a co-op brake press paused pedal long; lifting off resumes
   mapSpeedLimit @80 :Float32;  # Pre-AP: road speed limit from the MCU's nav map (m/s); 0 = unknown
+  mapFleetSpeed @81 :Float32;  # Pre-AP: MCU's Tesla fleet median speed for this map segment (m/s); 0 = no fleet data
 
   # cruise state
   cruiseState @10 :CruiseState;
