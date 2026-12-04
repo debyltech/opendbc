@@ -7,6 +7,7 @@ from opendbc.car.tesla.preap.nap_conf import nap_conf
 # Safety param flags matching tesla_preap.h (renumbered — LONG_CONTROL removed as dead code)
 PREAP_FLAG_ENABLE_PEDAL = 1
 PREAP_FLAG_RADAR_EMULATION = 2
+PREAP_FLAG_GAS_FASTER_ONLY = 1 << 3
 PREAP_FLAG_COOP_FLEXIBLE = 1 << 7
 from opendbc.car.tesla.preap.constants import (
   ACCEL_PREAP_BP, ACCEL_PREAP_PROFILES,
@@ -57,6 +58,8 @@ def get_preap_params(ret, fingerprint):
     flags |= PREAP_FLAG_RADAR_EMULATION
   if nap_conf.coop_steer_mode == 1:
     flags |= PREAP_FLAG_COOP_FLEXIBLE
+  if use_pedal and nap_conf.gas_override == 0:
+    flags |= PREAP_FLAG_GAS_FASTER_ONLY
 
   ret.safetyConfigs = [
     get_safety_config(structs.CarParams.SafetyModel.teslaPreap, int(flags)),

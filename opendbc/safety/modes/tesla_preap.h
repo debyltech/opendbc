@@ -79,6 +79,9 @@ void can_set_checksum(CANPacket_t *packet);
 #define PREAP_FLAG_RADAR_EMULATION      2U
 // Leftover bit. Position comes from host 0x560, not this flag.
 #define PREAP_FLAG_RADAR_BEHIND_NOSECONE 4U
+// Gas override "faster only": while the driver presses, ENABLE=1 is allowed only with GAS_COMMAND >= their pedal,
+// so the output is the higher of the two and a light press can't slow the car
+#define PREAP_FLAG_GAS_FASTER_ONLY      (1U << 3)
 #define PREAP_FLAG_PEDAL_BUS_ZERO       (1U << 5)
 #define PREAP_FLAG_PEDAL_CALIBRATION    (1U << 6)
 // Flexible co-op steering: an EPAS hands-on abort pauses steering (host side) instead of dropping controls
@@ -95,6 +98,8 @@ static bool preap_enable_pedal = false;
 static bool preap_radar_emulation = false;
 static bool preap_pedal_calibration = false;
 static bool preap_coop_flexible = false;
+static bool preap_gas_faster_only = false;
+static int preap_pedal_gas_raw = 0;
 static uint8_t preap_pedal_bus = 2U;
 
 static int preap_pedal_can = -1;
@@ -584,6 +589,7 @@ static void tesla_preap_rx_hook(const CANPacket_t *msg) {
   if (preap_enable_pedal && (msg->addr == 0x552U)) {
     int pedal_val = ((msg->data[0] << 8) | msg->data[1]);
     gas_pressed = (pedal_val > 650);
+    preap_pedal_gas_raw = pedal_val;
     if (preap_pedal_can == -1) {
       preap_pedal_can = msg->bus;
     }
@@ -822,7 +828,8 @@ static bool tesla_preap_tx_hook(const CANPacket_t *msg) {
       bool pedal_enable = (msg->data[4] & 0x80U) != 0U;
       int raw_gas_cmd = (msg->data[0] << 8) | msg->data[1];
       if (pedal_enable) {
-        if (!get_longitudinal_allowed() || preap_di_brake_pressed || preap_brake_message_pressed) {
+        const bool driver_floor_ok = preap_gas_faster_only && controls_allowed && (raw_gas_cmd >= preap_pedal_gas_raw);
+        if ((!get_longitudinal_allowed() && !driver_floor_ok) || preap_di_brake_pressed || preap_brake_message_pressed) {
           violation = true;
         }
       } else {
@@ -894,6 +901,8 @@ static safety_config tesla_preap_init(uint16_t param) {
   preap_radar_emulation = GET_FLAG(param, PREAP_FLAG_RADAR_EMULATION) && !preap_pedal_calibration && !mixed_calib;
   preap_pedal_bus = GET_FLAG(param, PREAP_FLAG_PEDAL_BUS_ZERO) ? 0U : 2U;
   preap_coop_flexible = GET_FLAG(param, PREAP_FLAG_COOP_FLEXIBLE);
+  preap_gas_faster_only = GET_FLAG(param, PREAP_FLAG_GAS_FASTER_ONLY) && preap_enable_pedal;
+  preap_pedal_gas_raw = 0;
 
   preap_gear = 4;
   preap_gear_prev = 4;

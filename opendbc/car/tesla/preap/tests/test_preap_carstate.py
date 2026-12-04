@@ -163,6 +163,31 @@ class TestPreAPCarStateUpdate(unittest.TestCase):
     self.assertFalse(CI.CS.coop_steer_paused)
     self.assertFalse(CS.steeringDisengage)
 
+  def test_flexible_pause_light_pull_after_the_epas_recovers(self):
+    CI = self._make_interface(coop_steer_mode=1)
+    self._epas_step(CI, 1000, hands_on_level=3, torque=4.0, eac_status=0, eac_error_code=3)
+    self.assertTrue(CI.CS.coop_steer_loose)  # EPAS aborted: no steering at all
+    self._epas_step(CI, 1040, hands_on_level=1, torque=1.5, eac_status=0, eac_error_code=3)
+    self.assertTrue(CI.CS.coop_steer_loose)  # still inhibited
+    self._epas_step(CI, 1080, hands_on_level=1, torque=1.5, eac_status=1, eac_error_code=3)
+    self.assertTrue(CI.CS.coop_steer_paused)
+    self.assertFalse(CI.CS.coop_steer_loose)  # ready again while the driver holds on: light pull
+
+    # a second abort in the same hold leaves it loose until the driver lets go
+    self._epas_step(CI, 1500, hands_on_level=3, torque=4.0, eac_status=0, eac_error_code=3)
+    self._epas_step(CI, 1600, hands_on_level=1, torque=1.5, eac_status=1, eac_error_code=3)
+    self.assertTrue(CI.CS.coop_steer_loose)
+    self._epas_step(CI, 1610, torque=0.2, eac_status=1)
+    CS = self._epas_step(CI, 2200, torque=0.2, eac_status=1)
+    self.assertFalse(CI.CS.coop_steer_paused)
+    self.assertFalse(CI.CS.coop_steer_loose)
+    self.assertFalse(CS.steeringDisengage)
+
+    # the next hold starts with a light pull again
+    self._epas_step(CI, 3000, hands_on_level=3, torque=4.0, eac_status=0, eac_error_code=3)
+    self._epas_step(CI, 3100, hands_on_level=1, torque=1.5, eac_status=1, eac_error_code=3)
+    self.assertFalse(CI.CS.coop_steer_loose)
+
   def test_flexible_mode_epas_rejecting_still_disengages(self):
     CI = self._make_interface(coop_steer_mode=1)
     CS = self._epas_step(CI, 1000, eac_status=0, eac_error_code=9)

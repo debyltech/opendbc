@@ -9,7 +9,7 @@ ButtonType = structs.CarState.ButtonEvent.Type
 CANCEL_ECHO_WINDOW_MS = 600
 SPOOF_ECHO_WINDOW_MS = 300
 
-# Co-op braking (NAPCoopBraking, Experimental only): a brake press while openpilot is already
+# Co-op braking: a brake press while openpilot is already
 # slowing pauses pedal long and keeps the set speed; lifting off resumes, standstill included.
 COOP_BRAKE_PANIC_ACCEL = -4.5  # m/s^2; harder than this is a real override (logged co-op stops peak at -3.5)
 COOP_BRAKE_MOVING_TIMEOUT_MS = 20000  # brake held this long while moving: a real override

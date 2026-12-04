@@ -204,20 +204,14 @@ class NAPConf:
     self._put_param_bool(NAPParamKeys.PEDAL_ENABLED, 'use_pedal', value)
 
   @property
-  def coop_steering(self):
-    return self._get_param_bool(NAPParamKeys.COOP_STEERING, 'coop_steering')
+  def gas_override(self):
+    """0 faster only (a press below openpilot's pedal command is ignored), 1 full: any press overrides."""
+    return self._get_param_int(NAPParamKeys.GAS_OVERRIDE, 'gas_override', 0)
 
   @property
   def coop_steer_mode(self):
     """0 strict, 1 flexible: a hands-on EPAS abort pauses steering instead of disengaging."""
     return self._get_param_int(NAPParamKeys.COOP_STEER_MODE, 'coop_steer_mode', 0)
-
-  @property
-  def coop_braking(self):
-    """Co-op braking toggle; only works in Experimental mode."""
-    if _PARAMS_AVAILABLE:
-      return _params.get_bool(NAPParamKeys.COOP_BRAKING) and _params.get_bool("ExperimentalMode")
-    return self._get('coop_braking', False)
 
   @property
   def radar_enabled(self):

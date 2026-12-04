@@ -8,7 +8,7 @@ from opendbc.car.tesla.teslacan_legacy import TeslaCANRaven
 from opendbc.car.tesla.values import CarControllerParams, CoopTurnParams, CANBUS, LEGACY_CARS, CAR
 from opendbc.car.vehicle_model import VehicleModel
 from opendbc.car.tesla.preap.carcontroller import PreAPLongController, init_preap_can
-from opendbc.car.tesla.preap.coop_steering import HELP_MAX_SPEED, CoopSteering
+from opendbc.car.tesla.preap.coop_steering import HELP_MAX_SPEED, CoopSteering, light_pull_target
 from opendbc.car.tesla.preap.nap_conf import nap_conf
 from opendbc.car.tesla.preap.stock_cc_spoofer import StockCCSpoofer
 
@@ -97,16 +97,19 @@ class CarController(CarControllerBase):
     actuators = CC.actuators
     can_sends = []
 
-    lat_active = CC.latActive and CS.hands_on_level < 3 and not CS.coop_steer_paused
+    lat_active = CC.latActive and CS.hands_on_level < 3 and not CS.coop_steer_loose
+    # flexible pause with the EPAS ready again: follow the driver's wheel with a light pull toward the model
+    light_pull = lat_active and CS.coop_steer_paused
 
     if self.frame % 2 == 0:
-      # toggle read only while steering is inactive: the controller latches it at engage
       turn_dir = 0
       if CS.out.leftBlinker != CS.out.rightBlinker and CS.out.vEgoRaw < HELP_MAX_SPEED:
         turn_dir = 1 if CS.out.leftBlinker else -1  # left is positive steering angle
       target = self.coop.update(actuators.steeringAngleDeg, CS.out.steeringAngleDeg, CS.out.steeringTorque, CS.out.vEgoRaw,
-                                lat_active, not lat_active and nap_conf.coop_steering, turn_dir,
+                                lat_active and not light_pull, turn_dir,
                                 flexible=CS.coop_steer_mode == 1)
+      if light_pull:
+        target = light_pull_target(actuators.steeringAngleDeg, CS.out.steeringAngleDeg)
       fast_rack = self.coop.blend > 0.0 and self.coop.turn_push and CS.out.vEgoRaw < CoopTurnParams.COOP_FAST_RACK_SPEED
       self.apply_angle_last = apply_steer_angle_limits_vm(target, self.apply_angle_last, CS.out.vEgoRaw, CS.out.steeringAngleDeg,
                                                           lat_active, CoopTurnParams if fast_rack else CarControllerParams, self.VM)

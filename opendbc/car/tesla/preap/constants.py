@@ -18,11 +18,6 @@ ACCEL_PREAP_PROFILES = {
   2: [1.2, 1.3, 1.1, 0.8, 0.7, 0.5, 0.45],  # relaxed
 }
 
-# When following a lead car, cap positive accel to these values regardless
-# of personality. Prevents overshoot → regen → overshoot oscillation.
-# Open road uses the full profile above; this only limits follow mode.
-ACCEL_PREAP_FOLLOW = [0.3, 0.6, 0.9, 0.8, 0.7, 0.5, 0.45]
-
 # Generic LongControl passes the planner acceleration target through with
 # kf=1.0 and no feedback. VirtualDAS owns acceleration feedback and converts
 # the target into pedal DI.

@@ -1,7 +1,10 @@
 from opendbc.car.carlog import carlog
 from opendbc.car.tesla.preap.nap_conf import nap_conf, PEDAL_DI_PRESSED
+from opendbc.car.tesla.preap.teslacan import PEDAL_D, PEDAL_M1
 
 PEDAL_TIMEOUT_MS = 500
+# The panda's gas press is GAS_SENSOR raw > 650 (tesla_preap.h); in DBC units, less a margin for its newer sample
+PANDA_GAS_PRESSED = 650 * PEDAL_M1 + PEDAL_D - 1.0
 
 
 class PedalFeedback:
@@ -9,6 +12,7 @@ class PedalFeedback:
 
   def __init__(self):
     self.interceptor_value = 0.0
+    self.interceptor_gas = 0.0
     self.interceptor_value2 = 0.0
     self.interceptor_state = 0
     self.idx = 0
@@ -30,6 +34,7 @@ class PedalFeedback:
       self.interceptor_state = int(gas_sensor_msg.get("STATE", 0))
       self.idx = int(gas_sensor_msg.get("IDX", 0))
 
+      self.interceptor_gas = interceptor_gas
       self.interceptor_value = float(nap_conf.pedal_to_di(interceptor_gas))
       self.interceptor_value2 = float(nap_conf.pedal_to_di(interceptor_gas2))
 
@@ -55,3 +60,7 @@ class PedalFeedback:
   @property
   def gas_pressed(self):
     return self.interceptor_value > PEDAL_DI_PRESSED
+
+  @property
+  def panda_gas_pressed(self):
+    return self.interceptor_gas > PANDA_GAS_PRESSED

@@ -70,6 +70,14 @@ def update_preap(cs, can_parsers):
   if hands_on or abs(ret.steeringTorque) >= COOP_PAUSE_RELEASE_TORQUE:
     cs.coop_steer_hands_ms = curr_time_ms
   cs.coop_steer_paused = flexible and (hands_on or (cs.coop_steer_paused and curr_time_ms - cs.coop_steer_hands_ms < COOP_PAUSE_RELEASE_MS))
+  # Within a pause the carcontroller steers a light pull once the EPAS is ready again; a second abort in the
+  # same hold leaves the wheel fully loose until the driver lets go.
+  if not cs.coop_steer_paused:
+    cs.coop_pause_aborts = 0
+  elif hands_on and not cs.coop_hands_on_prev:
+    cs.coop_pause_aborts += 1
+  cs.coop_hands_on_prev = hands_on
+  cs.coop_steer_loose = cs.coop_steer_paused and (hands_on or eac_status == "EAC_INHIBITED" or cs.coop_pause_aborts >= 2)
   ret.steeringDisengage = (hands_on and not flexible) or epas_rejecting
   cs.engagement.handle_steering_disengage(ret.steeringDisengage)
 
@@ -127,12 +135,9 @@ def update_preap(cs, can_parsers):
   pedal_long_allowed = use_pedal and pedal_transform_valid
   long_control_allowed = (not use_pedal) or pedal_transform_valid
 
-  # Co-op braking: only read the params on the press frame, while pedal long is still engaged.
-  coop_brake = (cs.real_brake_pressed and cs.engagement.enableLongControl
-                and getattr(cs, 'coop_brake_window', False) and nap_conf.coop_braking)
+  coop_brake = cs.real_brake_pressed and cs.engagement.enableLongControl and getattr(cs, 'coop_brake_window', False)
   coop_launch = (cs.real_brake_pressed and ret.vEgo < COOP_LAUNCH_MAX_SPEED
-                 and cs.cruise_buttons == CruiseButtons.MAIN and cs.prev_cruise_buttons != CruiseButtons.MAIN
-                 and nap_conf.coop_braking)
+                 and cs.cruise_buttons == CruiseButtons.MAIN and cs.prev_cruise_buttons != CruiseButtons.MAIN)
   button_events = cs.engagement.process_buttons(
     cs.cruise_buttons, cs.prev_cruise_buttons, curr_time_ms,
     ret.vEgo, cs.speed_units, use_pedal, pedal_long_allowed,
@@ -170,6 +175,9 @@ def update_preap(cs, can_parsers):
 
   if nap_conf.use_pedal:
     ret.gasPressed = cs.pedal.gas_pressed
+    if cs.gas_faster_only and getattr(cs, 'pedal_authority_active', False):
+      # faster only: while we hold the pedal, a press overrides only once it is past our command
+      ret.gasPressed = ret.gasPressed and cs.pedal.interceptor_value > cs.pedal_command_di + PEDAL_DI_PRESSED
 
   cs.das_control = None
   cs.cruise_enabled_prev = ret.cruiseState.enabled

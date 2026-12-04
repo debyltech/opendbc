@@ -15,6 +15,7 @@ PREAP_FLAG_RADAR_EMULATION = 2
 PREAP_FLAG_RADAR_BEHIND_NOSECONE = 4
 PREAP_FLAG_PEDAL_BUS_ZERO = 1 << 5
 PREAP_FLAG_PEDAL_CALIBRATION = 1 << 6
+PREAP_FLAG_GAS_FASTER_ONLY = 1 << 3
 PREAP_FLAG_COOP_FLEXIBLE = 1 << 7
 
 # Stalk lever positions from tesla_preap.h
@@ -703,6 +704,32 @@ class TestTeslaPreAPWithPedal(TeslaPreAPTestBase, unittest.TestCase):
                                                  {"GAS_COMMAND": 100, "ENABLE": 0})
     self.assertFalse(self._tx(attack_msg),
                      "ENABLE=0 with high GAS_COMMAND must be blocked (defense-in-depth)")
+
+
+class TestTeslaPreAPGasFasterOnly(TestTeslaPreAPWithPedal):
+  """Gas override "faster only": during a press, ENABLE=1 needs GAS_COMMAND >= the driver's pedal."""
+
+  def _setup_safety_hooks(self):
+    self.safety.set_safety_hooks(CarParams.SafetyModel.teslaPreap, PREAP_FLAG_ENABLE_PEDAL | PREAP_FLAG_GAS_FASTER_ONLY)
+    self.safety.init_tests()
+
+  def _gas_cmd(self, raw):
+    return self.packer.make_can_msg_safety("GAS_COMMAND", 0, {"GAS_COMMAND": self._raw_to_physical(raw), "ENABLE": 1})
+
+  def test_pedal_enable_1_blocked_on_gas_press(self):
+    self._rx(self._pcm_status_msg(True))
+    self._rx(self._pedal_msg(800))
+    self.assertTrue(self.safety.get_controls_allowed())
+    self.assertTrue(self._tx(self._gas_cmd(820)))
+    self.assertTrue(self._tx(self._gas_cmd(800)))
+    self.assertFalse(self._tx(self._gas_cmd(790)))  # below the driver's pedal
+
+  def test_faster_only_still_needs_controls_and_no_brake(self):
+    self._rx(self._pedal_msg(800))
+    self.assertFalse(self._tx(self._gas_cmd(900)))  # not engaged
+    self._rx(self._pcm_status_msg(True))
+    self._rx(self._user_brake_msg(True))
+    self.assertFalse(self._tx(self._gas_cmd(900)))
 
 
 class TestTeslaPreAPPedalCalibration(unittest.TestCase):

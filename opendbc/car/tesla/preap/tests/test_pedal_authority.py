@@ -966,3 +966,40 @@ def test_coop_brake_window_opens_on_a_decel_request_and_closes_after_1p5_seconds
   assert cs.coop_brake_window
   controller.update(cc, cs, frame=152, tesla_can=tesla_can, can_bus_party=0)
   assert not cs.coop_brake_window
+
+
+@pytest.mark.parametrize("faster_only", (True, False))
+def test_gas_override_faster_only_holds_authority_and_never_sends_less_than_the_driver(controller_env, faster_only):
+  controller, cc, cs, tesla_can = controller_env
+  cs.gas_faster_only = faster_only
+  _activate_longitudinal(cc, cs)
+  for frame in range(0, 20, 2):
+    controller.update(cc, cs, frame=frame, tesla_can=tesla_can, can_bus_party=0)
+  assert controller.pedal_authority.state == PedalAuthorityState.ACTIVE
+  held = controller.prev_pedal_di
+
+  # the driver presses past the command: openpilot's long goes inactive (override)
+  cs.pedal_interceptor_value, cs.out.gasPressed, cc.longActive = held + 10.0, True, False
+  cs.pedal.interceptor_gas = 20.0  # past the panda's gas-press threshold
+  sent = _decode_pedal_command(controller.update(cc, cs, frame=20, tesla_can=tesla_can, can_bus_party=0)[0])
+  if not faster_only:
+    assert not sent.enabled  # full override: released to the driver's pedal
+    return
+  assert sent.enabled and sent.command == pytest.approx(held + 12.0, abs=0.1)
+  assert controller.prev_pedal_di == held
+
+  # lift off while CC.longActive still lags: the held command, not a release
+  cs.pedal_interceptor_value, cs.out.gasPressed, cs.pedal.interceptor_gas = 0.0, False, 0.0
+  sent = _decode_pedal_command(controller.update(cc, cs, frame=22, tesla_can=tesla_can, can_bus_party=0)[0])
+  assert sent.enabled and sent.command == pytest.approx(held, abs=0.1)
+
+  # long is back: normal control continues from the held command, no re-acquire
+  cc.longActive = True
+  sent = _decode_pedal_command(controller.update(cc, cs, frame=24, tesla_can=tesla_can, can_bus_party=0)[0])
+  assert sent.enabled and controller.pedal_authority.state == PedalAuthorityState.ACTIVE
+  assert not controller.faster_override
+
+  # the brake still releases at once
+  cs.real_brake_pressed, cs.out.gasPressed, cc.longActive = True, True, False
+  sent = _decode_pedal_command(controller.update(cc, cs, frame=26, tesla_can=tesla_can, can_bus_party=0)[0])
+  assert not sent.enabled

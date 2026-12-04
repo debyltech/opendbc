@@ -26,6 +26,9 @@ def init_preap_can(dbc_names, packers):
 # positive accel on frame 1). Inspired by Tinkla's proportional ramp.
 ENGAGE_GRACE_FRAMES = 50  # 0.5s at 100Hz
 ENGAGE_GRACE_PEDAL_RAMP_RATE_UP = 0.9  # DI/update at 50Hz
+# Gas override "faster only": while the driver presses past our command we keep authority and send their pedal
+# plus this headroom, so the panda (command >= driver's pedal) accepts it with a frame of sensor lag.
+FASTER_ONLY_HEADROOM_DI = 2.0
 
 # The pedal controller updates at 50 Hz. Prompt when a sustained deceleration
 # request is not being delivered while the command is in the regen range.
@@ -198,6 +201,7 @@ class PreAPLongController:
   def __init__(self):
     self.prev_pedal_di = 0.0
     self.prev_requested_long = False
+    self.faster_override = False
     self.preap_long_engage_frame = -1000000
     # Snapshot of max-accel-at-engage-speed; used as the deterministic
     # ceiling for the grace-period ramp. Set fresh on each engage rising edge.
@@ -223,6 +227,13 @@ class PreAPLongController:
     CS.enableJustCC = engagement.enableJustCC
     CS.pedal_speed_kph = engagement.pedal_speed_kph
     CS.longCtrlEvent = engagement.longCtrlEvent
+
+  @staticmethod
+  def _driver_floor(CS, pedal_di):
+    # while the panda sees a press it requires command >= the driver's pedal; the headroom covers its newer sample
+    if CS.pedal.panda_gas_pressed:
+      return max(pedal_di, CS.pedal_interceptor_value + FASTER_ONLY_HEADROOM_DI)
+    return pedal_di
 
   @staticmethod
   def _append_pedal_command(can_sends, CS, command):
@@ -275,8 +286,20 @@ class PreAPLongController:
 
     if frame % 2 == 0:
       brake_pressed = getattr(CS, 'real_brake_pressed', False)
-      authority_requested = pedal_long_allowed and long_active and not brake_pressed and not CS.out.gasPressed
+      # Faster only: a press past our command holds authority instead of releasing, until openpilot's
+      # long is active again (CC.longActive lags the gas release by a frame or two).
+      faster_override_prev = self.faster_override
+      faster_only = getattr(CS, 'gas_faster_only', False)
+      self.faster_override = (faster_only and requested_long and not brake_pressed
+                              and self.pedal_authority.state == PedalAuthorityState.ACTIVE
+                              and (CS.out.gasPressed or (faster_override_prev and not CC.longActive)))
+      authority_requested = (pedal_long_allowed and not brake_pressed
+                             and ((long_active and not CS.out.gasPressed) or self.faster_override))
       pedal_action = self.pedal_authority.update(authority_requested, CS.pedal)
+      if faster_override_prev and not self.faster_override and pedal_action == PedalCommandAction.ENABLE:
+        # resume from the held command at the motion the driver's pedal produced: no engage grace, no step
+        self.vdas.reset(measured_accel=CS.out.aEgo, commanded_accel=CS.out.aEgo,
+                        pedal_di_init=self.prev_pedal_di, preserve_grade=True)
       in_engage_grace = False
 
       if pedal_action == PedalCommandAction.ACQUIRE:
@@ -292,7 +315,8 @@ class PreAPLongController:
         )
         _, self.engage_a_max = get_preap_accel_limits(CS.out.vEgo)
 
-      if use_pedal and pedal_action not in (PedalCommandAction.ACQUIRE, PedalCommandAction.ENABLE):
+      pedal_control_active = pedal_action in (PedalCommandAction.ACQUIRE, PedalCommandAction.ENABLE) and not self.faster_override
+      if use_pedal and not pedal_control_active:
         self.vdas.observe(CS.out.aEgo, list(CC.orientationNED))
 
       if use_pedal:
@@ -300,7 +324,7 @@ class PreAPLongController:
           CS.pedal.torque_level,
           self.prev_pedal_di,
           CS.out.vEgo,
-          control_active=pedal_action in (PedalCommandAction.ACQUIRE, PedalCommandAction.ENABLE),
+          control_active=pedal_control_active,
           accel_command=self.vdas.jerk_limiter.a_limited,
         )
 
@@ -313,6 +337,12 @@ class PreAPLongController:
         self._append_pedal_command(can_sends, CS, tesla_can.create_pedal_command(0, enable=0))
         self.prev_pedal_di = 0.0
         self.preap_long_handoff_slew_active = False
+        self.regen_decel_monitor.reset()
+
+      elif self.faster_override:
+        # the driver's pedal, never below the command we held when they pressed past it
+        pedal_di = self._driver_floor(CS, max(self.prev_pedal_di, CS.pedal_interceptor_value))
+        self._append_pedal_command(can_sends, CS, tesla_can.create_pedal_command(nap_conf.di_to_pedal(pedal_di), enable=1))
         self.regen_decel_monitor.reset()
 
       elif pedal_action in (PedalCommandAction.ACQUIRE, PedalCommandAction.ENABLE):
@@ -354,7 +384,8 @@ class PreAPLongController:
           )
           if handoff_slew_complete:
             self.preap_long_handoff_slew_active = False
-          pedal_cmd = nap_conf.di_to_pedal(self.prev_pedal_di)
+          pedal_di = self._driver_floor(CS, self.prev_pedal_di) if faster_only else self.prev_pedal_di
+          pedal_cmd = nap_conf.di_to_pedal(pedal_di)
           command = tesla_can.create_pedal_command(pedal_cmd, enable=1)
           self._append_pedal_command(can_sends, CS, command)
           if pedal_action == PedalCommandAction.ACQUIRE and CS.pedal_first_enabled_mono_time == 0:

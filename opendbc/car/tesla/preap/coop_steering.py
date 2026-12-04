@@ -64,11 +64,17 @@ TORQUE_TAU = 0.15  # s
 # holding back), to stay under the EPAS hands-on abort at ~3.5-4 Nm.
 FLEX_YIELD_TORQUE = 2.5  # Nm
 TORQUE_TO_ANGLE_SIGN = 1.0  # positive steeringTorque turns steeringAngleDeg up (both negated EPAS signals; confirmed 2026-11-28)
+# Flexible pause: while the driver holds the wheel, steer to it plus this much toward the model. At speed a 3 deg gap
+# costs the driver ~0.1-0.6 Nm, well under the EPAS hands-on abort at 2.7-5.8 Nm (routes 7d/7e).
+LIGHT_PULL_DEG = 3.0
+
+
+def light_pull_target(model_angle: float, measured_angle: float) -> float:
+  return measured_angle + float(np.clip(model_angle - measured_angle, -LIGHT_PULL_DEG, LIGHT_PULL_DEG))
 
 
 class CoopSteering:
   def __init__(self):
-    self.enabled = False
     self.blend = 0.0
     self._held = 0.0
     self._help_held = 0.0
@@ -83,7 +89,7 @@ class CoopSteering:
     self.flexible = False
 
   def update(self, model_angle: float, measured_angle: float, driver_torque: float, v_ego: float,
-             lat_active: bool, toggle: bool, turn_dir: int = 0, flexible: bool = False) -> float:
+             lat_active: bool, turn_dir: int = 0, flexible: bool = False) -> float:
     """turn_dir: +1/-1 for a blinker toward positive/negative steering angle below HELP_MAX_SPEED, else 0."""
     rate = 0.0 if self._angle_prev is None else (measured_angle - self._angle_prev) / DT
     self._angle_prev = measured_angle
@@ -91,13 +97,10 @@ class CoopSteering:
     smooth_torque = self._torque.update(driver_torque)
 
     if not lat_active:
-      # the toggle is latched here, so flipping it mid-drive takes effect at the next engage
-      self.enabled, self.blend, self._held, self._help_held, self._resist_held, self._engaged = toggle, 0.0, 0.0, 0.0, 0.0, False
+      self.blend, self._held, self._help_held, self._resist_held, self._engaged = 0.0, 0.0, 0.0, 0.0, False
       self.flexible = flexible
       self._push_sign = 0.0
       self._resisting = False
-      return model_angle
-    if not self.enabled:
       return model_angle
 
     torque = abs(driver_torque)
