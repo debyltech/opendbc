@@ -71,7 +71,6 @@ class CarState(CarStateBase):
       self.coop_steer_loose = False  # inside a pause: no steering at all (EPAS aborted, or a second abort this hold)
       self.coop_pause_aborts = 0
       self.coop_hands_on_prev = False
-      self.map_fleet_speed = 0.0
 
       self.pedal = PedalFeedback()
       self.pedal_interceptor_value = 0.0
