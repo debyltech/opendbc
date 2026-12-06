@@ -67,7 +67,7 @@ def controller_env(monkeypatch):
   )
   cc = SimpleNamespace(
     actuators=SimpleNamespace(accel=0.0),
-    hudControl=SimpleNamespace(leadVisible=True),
+    hudControl=SimpleNamespace(leadVisible=True, speedLimit=0.0, speedLimitSignId=0),
     longActive=False,
     orientationNED=[],
   )

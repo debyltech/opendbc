@@ -243,6 +243,7 @@ class PreAPLongController:
   def update(self, CC, CS, frame, tesla_can, can_bus_party, now_nanos=0):
     can_sends = []
     actuators = CC.actuators
+    CS.engagement.update_speed_sign(CC.hudControl.speedLimit, CC.hudControl.speedLimitSignId)
 
     requested_long = CS.cruiseEnabled and CS.enableLongControl
     long_active = requested_long and CC.longActive

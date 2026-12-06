@@ -28,6 +28,9 @@ COOP_TURN_LAUNCH_MPH = 5
 COOP_EXIT_BLINKER_MS = 10000
 COOP_EXIT_WHEEL_DEG = 45.0
 COOP_EXIT_SPEED_DROP_MPH = 20
+# Speed-sign cruise (triple pull): the set speed follows the camera's newly accepted signs; stalk changes hold until the
+# next sign. A sign may raise the set speed at most this far at once: a 35 misread as 85 must not floor it.
+SIGN_RAISE_MAX_MPH = 20
 
 
 class PreAPEngagement:
@@ -63,6 +66,29 @@ class PreAPEngagement:
     self.last_turn_signal_ms = -COOP_EXIT_BLINKER_MS - 1
     self.prev_time_ms = 0
     self.last_set_kph = 0.0
+
+    self.pull_count = 0
+    self.sign_cruise = False
+    self.sign_kph = 0.0
+    self.sign_id = 0
+    self.speed_units = "MPH"
+
+  def update_speed_sign(self, limit_ms, sign_id):
+    """The camera's held sign (m/s, 0 = none) and its id, every frame. In speed-sign cruise a new id sets the set speed,
+    ending any stalk override."""
+    new = sign_id != self.sign_id
+    self.sign_id, self.sign_kph = sign_id, limit_ms * CV.MS_TO_KPH
+    if (new and self.sign_kph > 0 and self.sign_cruise and self.pedal_speed_kph > 0
+        and (self.enableLongControl or self.coop_brake_paused)):
+      prev = self.pedal_speed_kph
+      self.pedal_speed_kph = self._sign_set_speed()
+      carlog.info("SIGN CRUISE new sign %.0f kph: set speed %.0f -> %.0f kph", self.sign_kph, prev, self.pedal_speed_kph)
+
+  def _sign_set_speed(self):
+    """The held sign in display units, at most SIGN_RAISE_MAX_MPH above the current set speed."""
+    uom = CV.MPH_TO_KPH if self.speed_units == "MPH" else 1.0
+    raise_max = round(SIGN_RAISE_MAX_MPH * CV.MPH_TO_KPH / uom) * uom
+    return min(round(self.sign_kph / uom) * uom, self.pedal_speed_kph + raise_max)
 
   def _drop_longitudinal_keep_lateral(self):
     was_long_active = self.enableLongControl
@@ -107,6 +133,7 @@ class PreAPEngagement:
     coop_launch: the same toggle, with a stalk engage while braking at a standstill.
     turn_signal: exactly one blinker is on."""
     button_events = []
+    self.speed_units = speed_units
     if turn_signal:
       self.last_turn_signal_ms = curr_time_ms
     if self.coop_brake_paused:
@@ -248,6 +275,8 @@ class PreAPEngagement:
     self.prev_stalk_pull_time_ms = self.stalk_pull_time_ms
     self.stalk_pull_time_ms = curr_time_ms
     double_pull = (self.stalk_pull_time_ms - self.prev_stalk_pull_time_ms) < self.double_pull_window_ms
+    self.pull_count = self.pull_count + 1 if double_pull else 1
+    self.sign_cruise = False
 
     if double_pull:
       self.pending_cancel_at_ms = 0
@@ -261,6 +290,12 @@ class PreAPEngagement:
       if pedal_long_allowed and self.enableLongControl:
         self.longCtrlEvent = "pccEnabled"
         self.pedal_speed_kph = self._capture_target_speed(v_ego, speed_units)
+        # a third pull: speed-sign cruise, at the held sign if there is one (else the speed just captured)
+        self.sign_cruise = self.pull_count >= 3 and self.pedal_speed_kph > 0
+        if self.sign_cruise:
+          if self.sign_kph > 0:
+            self.pedal_speed_kph = self._sign_set_speed()
+          carlog.info("SIGN CRUISE on: sign %.0f kph, set speed %.0f kph", self.sign_kph, self.pedal_speed_kph)
       else:
         self.pedal_speed_kph = 0.0
         # Always fire engage_needed on a no-pedal double-pull. The first pull

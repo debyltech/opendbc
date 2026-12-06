@@ -497,3 +497,85 @@ class TestCoopLaunch(unittest.TestCase):
     self.assertFalse(self.eng.coop_brake_paused)  # first pull: lateral only
     self.pull(dt=200)
     self.assertTrue(self.eng.coop_brake_paused)
+
+
+class TestSignCruise(unittest.TestCase):
+  """Triple pull: the set speed follows newly accepted camera signs; a stalk change holds until the next sign."""
+  MPH = 1.609344
+  V30 = 30 * 0.44704  # m/s
+
+  def setUp(self):
+    self.eng = PreAPEngagement(double_pull_enabled=True, double_pull_window_ms=750)
+    self.t, self._prev = 1000, 0
+
+  def step(self, buttons=0, dt=10):
+    self.t += dt
+    self.eng.process_buttons(cruise_buttons=buttons, prev_cruise_buttons=self._prev, curr_time_ms=self.t, v_ego=self.V30,
+                             speed_units="MPH", use_pedal=True, pedal_long_allowed=True, long_control_allowed=True,
+                             real_brake_pressed=False)
+    self._prev = buttons
+
+  def pulls(self, n):
+    for _ in range(n):
+      self.step(buttons=2, dt=200)
+      self.step()
+
+  def sign(self, mph, sign_id):
+    self.eng.update_speed_sign(mph * 0.44704, sign_id)
+
+  def set_mph(self):
+    return round(self.eng.pedal_speed_kph / self.MPH, 3)
+
+  def test_triple_pull_sets_the_held_sign(self):
+    self.sign(45, 1)
+    self.pulls(3)
+    self.assertTrue(self.eng.sign_cruise and self.eng.enableLongControl)
+    self.assertEqual(self.set_mph(), 45)
+
+  def test_double_pull_ignores_signs(self):
+    self.sign(45, 1)
+    self.pulls(2)
+    self.assertFalse(self.eng.sign_cruise)
+    self.assertEqual(self.set_mph(), 30)
+    self.sign(25, 2)
+    self.assertEqual(self.set_mph(), 30)
+
+  def test_no_sign_yet_holds_the_current_speed_until_the_first_sign(self):
+    self.pulls(3)
+    self.assertTrue(self.eng.sign_cruise)
+    self.assertEqual(self.set_mph(), 30)
+    self.sign(25, 1)
+    self.assertEqual(self.set_mph(), 25)
+
+  def test_a_sign_raises_at_most_20_mph_at_once(self):
+    self.sign(85, 1)
+    self.pulls(3)
+    self.assertEqual(self.set_mph(), 50)
+    self.sign(85, 2)
+    self.assertEqual(self.set_mph(), 70)
+
+  def test_stalk_override_holds_until_the_next_sign_even_the_same_value(self):
+    self.sign(40, 1)
+    self.pulls(3)
+    self.step(buttons=4, dt=1000)  # second detent up: +5 mph
+    self.step()
+    self.assertEqual(self.set_mph(), 45)
+    self.sign(40, 1)  # the same sign again: no reset
+    self.assertEqual(self.set_mph(), 45)
+    self.sign(40, 2)  # a new sign with the same value resets the override
+    self.assertEqual(self.set_mph(), 40)
+
+  def test_a_road_change_ends_the_hold(self):
+    self.sign(45, 1)
+    self.sign(0, 1)  # plannerd dropped the sign after a turn
+    self.pulls(3)
+    self.assertEqual(self.set_mph(), 30)
+
+  def test_a_single_pull_ends_sign_cruise(self):
+    self.sign(45, 1)
+    self.pulls(3)
+    self.step(buttons=2, dt=2000)
+    self.step()
+    self.assertFalse(self.eng.sign_cruise or self.eng.enableLongControl)
+    self.sign(25, 2)
+    self.assertEqual(self.eng.pedal_speed_kph, 0.0)
