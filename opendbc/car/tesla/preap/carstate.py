@@ -195,6 +195,7 @@ def update_preap(cs, can_parsers):
   )
   ret.enableLongControl = bool(cs.engagement.enableLongControl)
   ret.coopBrakePaused = bool(cs.engagement.coop_brake_paused)
+  ret.signCruise = bool(cs.engagement.sign_cruise and (cs.engagement.enableLongControl or cs.engagement.coop_brake_paused))
   ret.pedalLongActive = bool(getattr(cs, 'pedal_authority_active', False)) and nap_conf.use_pedal
   ret.pedalAuthorityRequested = bool(getattr(cs, 'pedal_authority_requested', False))
   ret.pedalAuthorityState = int(getattr(cs, 'pedal_authority_state', 0)) & 0xFF

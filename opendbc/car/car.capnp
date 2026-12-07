@@ -222,6 +222,7 @@ struct CarState {
   pedalAuthorityFailed @77 :Bool;  # NAP: bounded pedal authority acquisition failed
   enableLongControl @78 :Bool;  # Pre-AP: FSM longitudinal intent; survives gas override
   coopBrakePaused @79 :Bool;  # Pre-AP: a co-op brake press paused pedal long; lifting off resumes
+  signCruise @80 :Bool;  # Pre-AP: triple-pull speed-sign cruise is on (camera signs set the pedal speed)
 
   # cruise state
   cruiseState @10 :CruiseState;
