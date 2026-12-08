@@ -28,8 +28,10 @@ COOP_TURN_LAUNCH_MPH = 5
 COOP_EXIT_BLINKER_MS = 10000
 COOP_EXIT_WHEEL_DEG = 45.0
 COOP_EXIT_SPEED_DROP_MPH = 20
-# Speed-sign cruise (triple pull): the set speed follows the camera's newly accepted signs; stalk changes hold until the
-# next sign. A sign may raise the set speed at most this far at once: a 35 misread as 85 must not floor it.
+# Sign mode (the camera speed signs toggle): a double pull sets the camera's held sign plus the personality offset, and each
+# newly accepted sign sets it again, except a repeat of the last sign applied once the driver has changed the set speed
+# (drive 9c: a second 40 reset a 44 the driver chose). A sign may raise the set speed at most this far at once: a 35
+# misread as 85 must not floor it.
 SIGN_RAISE_MAX_MPH = 20
 
 
@@ -67,28 +69,60 @@ class PreAPEngagement:
     self.prev_time_ms = 0
     self.last_set_kph = 0.0
 
-    self.pull_count = 0
-    self.sign_cruise = False
+    self.sign_mode = False
     self.sign_kph = 0.0
     self.sign_id = 0
+    self.map_kph = 0.0
+    self.sign_applied_kph = 0.0  # the last sign applied, 0 once the held sign ends
+    self.sign_set_kph = 0.0  # the set speed it gave
+    # a turn launch (5 mph) waits for the driver: letting off the gas sets the speed reached
+    self.turn_launch = False
+    self.turn_capped = False  # this pause already dropped to the turn launch
+    self.gas_prev = False
     self.speed_units = "MPH"
 
-  def update_speed_sign(self, limit_ms, sign_id):
-    """The camera's held sign (m/s, 0 = none) and its id, every frame. In speed-sign cruise a new id sets the set speed,
-    ending any stalk override."""
+  def update_speed_sign(self, limit_ms, sign_id, sign_mode=False, map_ms=0.0):
+    """Every frame: the camera's held sign plus the offset (m/s, 0 = none), its id, whether sign mode is on, and the map's
+    limit plus the offset (m/s, 0 = none). In sign mode a new id sets the set speed, unless it repeats the last sign
+    applied and the driver has changed the set speed since."""
     new = sign_id != self.sign_id
-    self.sign_id, self.sign_kph = sign_id, limit_ms * CV.MS_TO_KPH
-    if (new and self.sign_kph > 0 and self.sign_cruise and self.pedal_speed_kph > 0
+    self.sign_id, self.sign_kph, self.sign_mode, self.map_kph = sign_id, limit_ms * CV.MS_TO_KPH, sign_mode, map_ms * CV.MS_TO_KPH
+    if not self.sign_kph:
+      self.sign_applied_kph = 0.0  # the sign ended at a road change: the driver's override goes with it
+    if (new and self.sign_kph > 0 and sign_mode and self.pedal_speed_kph > 0
         and (self.enableLongControl or self.coop_brake_paused)):
-      prev = self.pedal_speed_kph
-      self.pedal_speed_kph = self._sign_set_speed()
-      carlog.info("SIGN CRUISE new sign %.0f kph: set speed %.0f -> %.0f kph", self.sign_kph, prev, self.pedal_speed_kph)
+      if abs(self.sign_kph - self.sign_applied_kph) < 0.5 and abs(self.pedal_speed_kph - self.sign_set_kph) > 0.5:
+        carlog.info("SIGN CRUISE repeat sign %.0f kph: keeping the driver's %.0f kph", self.sign_kph, self.pedal_speed_kph)
+      else:
+        prev = self.pedal_speed_kph
+        self._apply_sign(prev)
+        carlog.info("SIGN CRUISE new sign %.0f kph: set speed %.0f -> %.0f kph", self.sign_kph, prev, self.pedal_speed_kph)
 
-  def _sign_set_speed(self):
-    """The held sign in display units, at most SIGN_RAISE_MAX_MPH above the current set speed."""
+  def _apply_sign(self, base_kph):
+    """Set the held sign in display units, at most SIGN_RAISE_MAX_MPH above base_kph."""
     uom = CV.MPH_TO_KPH if self.speed_units == "MPH" else 1.0
     raise_max = round(SIGN_RAISE_MAX_MPH * CV.MPH_TO_KPH / uom) * uom
-    return min(round(self.sign_kph / uom) * uom, self.pedal_speed_kph + raise_max)
+    self.pedal_speed_kph = min(round(self.sign_kph / uom) * uom, base_kph + raise_max)
+    self.sign_applied_kph, self.sign_set_kph = self.sign_kph, self.pedal_speed_kph
+    self.turn_launch = False
+
+  def update_gas(self, gas_pressed, v_ego):
+    """After a turn launch, letting off the gas sets the speed reached, at most the map's limit and the held sign (both
+    with the offset)."""
+    if self.turn_launch and self.enableLongControl and self.gas_prev and not gas_pressed:
+      uom = CV.MPH_TO_KPH if self.speed_units == "MPH" else 1.0
+      caps = [c for c in (self.map_kph, self.sign_kph) if c > 0]
+      kph = self._capture_target_speed(v_ego, self.speed_units)
+      if caps:
+        kph = min(kph, round(min(caps) / uom) * uom)
+      if kph > self.pedal_speed_kph:
+        carlog.info("SIGN CRUISE gas let off after a turn: set speed %.0f -> %.0f kph", self.pedal_speed_kph, kph)
+        self.pedal_speed_kph, self.turn_launch = kph, False
+    self.gas_prev = gas_pressed
+
+  def _turn_launch_speed(self, speed_uom_kph):
+    self.turn_launch = True
+    return min(self.pedal_speed_kph, round(COOP_TURN_LAUNCH_MPH * CV.MPH_TO_KPH / speed_uom_kph) * speed_uom_kph)
 
   def _drop_longitudinal_keep_lateral(self):
     was_long_active = self.enableLongControl
@@ -181,7 +215,10 @@ class PreAPEngagement:
         and self.enableJustCC and not self.enableLongControl and not self.pending_enable and not self.pedal_unavailable):
       speed_uom_kph = CV.MPH_TO_KPH if speed_units == "MPH" else 1.0
       self.pedal_speed_kph = self.last_set_kph or round(COOP_LAUNCH_DEFAULT_MPH * CV.MPH_TO_KPH / speed_uom_kph) * speed_uom_kph
+      if self.sign_mode and self.sign_kph > 0:  # drive 9d: the last set speed (64) came from a road two signs back
+        self._apply_sign(self.pedal_speed_kph)
       self.coop_brake_paused = True
+      self.turn_capped = False
       self.coop_brake_moving_ms = 0
       self.coop_pause_wheel_deg = abs(steering_angle)
       carlog.debug("STALK engage at a stop with the brake held — co-op launch armed at %.1f kph", self.pedal_speed_kph)
@@ -209,6 +246,7 @@ class PreAPEngagement:
           self.coop_brake_paused = True
           self.coop_brake_moving_ms = 0
           self.coop_pause_wheel_deg = abs(steering_angle)
+          self.turn_capped = False
         else:
           carlog.debug("BRAKE held — dropping longitudinal")
           self._drop_longitudinal_keep_lateral()
@@ -229,6 +267,9 @@ class PreAPEngagement:
     if not self.cruiseEnabled or self.enableLongControl or not self.enableJustCC:
       self.coop_brake_paused = False  # cancelled, re-engaged by the stalk, or disengaged meanwhile
     elif real_brake_pressed:
+      if turn_signal and v_ego < COOP_BRAKE_MOVING_SPEED and not self.turn_capped:
+        self.pedal_speed_kph = self._turn_launch_speed(CV.MPH_TO_KPH if speed_units == "MPH" else 1.0)
+        self.turn_capped = True  # shown now, not at lift-off (drive 9d showed 64 at a left-turn light)
       if v_ego > COOP_BRAKE_MOVING_SPEED:
         self.coop_brake_moving_ms += curr_time_ms - self.prev_time_ms
       if a_ego < COOP_BRAKE_PANIC_ACCEL or self.coop_brake_moving_ms > COOP_BRAKE_MOVING_TIMEOUT_MS:
@@ -247,8 +288,8 @@ class PreAPEngagement:
         self.pedal_speed_kph = 0.0
         self.longCtrlEvent = "pccDisabled"
       elif pedal_long_allowed and not self.pedal_unavailable:
-        if turn_signal and v_ego < COOP_BRAKE_MOVING_SPEED:
-          self.pedal_speed_kph = min(self.pedal_speed_kph, round(COOP_TURN_LAUNCH_MPH * CV.MPH_TO_KPH / speed_uom_kph) * speed_uom_kph)
+        if turn_signal and v_ego < COOP_BRAKE_MOVING_SPEED and not self.turn_capped:
+          self.pedal_speed_kph = self._turn_launch_speed(speed_uom_kph)
         carlog.debug("BRAKE released — resuming co-op longitudinal at %.1f kph", self.pedal_speed_kph)
         self.enableLongControl = True
         self.enableJustCC = False
@@ -275,8 +316,7 @@ class PreAPEngagement:
     self.prev_stalk_pull_time_ms = self.stalk_pull_time_ms
     self.stalk_pull_time_ms = curr_time_ms
     double_pull = (self.stalk_pull_time_ms - self.prev_stalk_pull_time_ms) < self.double_pull_window_ms
-    self.pull_count = self.pull_count + 1 if double_pull else 1
-    self.sign_cruise = False
+    self.turn_launch = False
 
     if double_pull:
       self.pending_cancel_at_ms = 0
@@ -290,11 +330,10 @@ class PreAPEngagement:
       if pedal_long_allowed and self.enableLongControl:
         self.longCtrlEvent = "pccEnabled"
         self.pedal_speed_kph = self._capture_target_speed(v_ego, speed_units)
-        # a third pull: speed-sign cruise, at the held sign if there is one (else the speed just captured)
-        self.sign_cruise = self.pull_count >= 3 and self.pedal_speed_kph > 0
-        if self.sign_cruise:
+        # sign mode: the held sign if there is one, else the speed just captured
+        if self.sign_mode and self.pedal_speed_kph > 0:
           if self.sign_kph > 0:
-            self.pedal_speed_kph = self._sign_set_speed()
+            self._apply_sign(self.pedal_speed_kph)
           carlog.info("SIGN CRUISE on: sign %.0f kph, set speed %.0f kph", self.sign_kph, self.pedal_speed_kph)
       else:
         self.pedal_speed_kph = 0.0
@@ -378,6 +417,7 @@ class PreAPEngagement:
           else:
             self.pedal_speed_kph = max(self.pedal_speed_kph, actual_kph) + 5 * speed_uom_kph
           self.pedal_speed_kph = min(self.pedal_speed_kph, 270.0)
+          self.turn_launch = False
 
     elif CruiseButtons.is_decel(state):
       be.type = ButtonType.decelCruise
@@ -390,6 +430,7 @@ class PreAPEngagement:
           else:
             self.pedal_speed_kph -= 5 * speed_uom_kph
           self.pedal_speed_kph = max(self.pedal_speed_kph, 0.0)
+          self.turn_launch = False
 
     else:
       be.type = ButtonType.unknown

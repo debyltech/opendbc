@@ -222,7 +222,7 @@ struct CarState {
   pedalAuthorityFailed @77 :Bool;  # NAP: bounded pedal authority acquisition failed
   enableLongControl @78 :Bool;  # Pre-AP: FSM longitudinal intent; survives gas override
   coopBrakePaused @79 :Bool;  # Pre-AP: a co-op brake press paused pedal long; lifting off resumes
-  signCruise @80 :Bool;  # Pre-AP: triple-pull speed-sign cruise is on (camera signs set the pedal speed)
+  signCruise @80 :Bool;  # Pre-AP: sign mode is on and pedal cruise engaged (camera signs set the pedal speed)
 
   # cruise state
   cruiseState @10 :CruiseState;
@@ -427,8 +427,10 @@ struct CarControl {
     rightLaneDepart @8: Bool;
     leftLaneDepart @9: Bool;
     leadDistanceBars @10: Int8;  # 1-3: 1 is closest, 3 is farthest. some ports may utilize 2-4 bars instead
-    speedLimit @11: Float32;  # NAP: longitudinalPlan.speedLimitCamera (m/s), 0 = no sign held
+    speedLimit @11: Float32;  # NAP: the camera's held sign plus the personality offset (m/s), 0 = no sign held
     speedLimitSignId @12: UInt32;  # NAP: its sign id; a change is a newly accepted sign
+    speedLimitMap @13: Float32;  # NAP: the OSM limit plus the offset (m/s), 0 = none; caps the speed taken after a turn
+    signMode @14: Bool;  # NAP: the camera speed signs toggle: a double pull follows camera signs
 
     # not used with the dash, TODO: separate structs for dash UI and device UI
     audibleAlert @5: AudibleAlert;

@@ -500,82 +500,161 @@ class TestCoopLaunch(unittest.TestCase):
 
 
 class TestSignCruise(unittest.TestCase):
-  """Triple pull: the set speed follows newly accepted camera signs; a stalk change holds until the next sign."""
+  """Sign mode: a double pull sets the held sign, and new signs set it again, except a repeat once the driver changed it."""
   MPH = 1.609344
   V30 = 30 * 0.44704  # m/s
 
   def setUp(self):
     self.eng = PreAPEngagement(double_pull_enabled=True, double_pull_window_ms=750)
-    self.t, self._prev = 1000, 0
+    self.t, self._prev, self.mode = 1000, 0, True
 
-  def step(self, buttons=0, dt=10):
+  def step(self, buttons=0, dt=10, v=V30, brake=False, coop=False, launch=False, turn=False, gas=False):
     self.t += dt
-    self.eng.process_buttons(cruise_buttons=buttons, prev_cruise_buttons=self._prev, curr_time_ms=self.t, v_ego=self.V30,
+    self.eng.process_buttons(cruise_buttons=buttons, prev_cruise_buttons=self._prev, curr_time_ms=self.t, v_ego=v,
                              speed_units="MPH", use_pedal=True, pedal_long_allowed=True, long_control_allowed=True,
-                             real_brake_pressed=False)
+                             real_brake_pressed=brake, coop_brake=coop, coop_launch=launch and buttons == 2 and self._prev != 2,
+                             turn_signal=turn)
+    self.eng.update_gas(gas, v)
     self._prev = buttons
 
-  def pulls(self, n):
+  def pulls(self, n=2, dt=200, **kw):
     for _ in range(n):
-      self.step(buttons=2, dt=200)
-      self.step()
+      self.step(buttons=2, dt=dt, **kw)
+      self.step(**kw)
 
-  def sign(self, mph, sign_id):
-    self.eng.update_speed_sign(mph * 0.44704, sign_id)
+  def stalk(self, buttons, **kw):  # 16: up 1 mph, 4: up 5 mph, 32: down 1 mph
+    self.step(buttons=buttons, dt=1000, **kw)
+    self.step(**kw)
+
+  def sign(self, mph, sign_id, map_mph=0):
+    self.eng.update_speed_sign(mph * 0.44704, sign_id, self.mode, map_mph * 0.44704)
 
   def set_mph(self):
     return round(self.eng.pedal_speed_kph / self.MPH, 3)
 
-  def test_triple_pull_sets_the_held_sign(self):
+  def test_double_pull_sets_the_held_sign(self):
     self.sign(45, 1)
-    self.pulls(3)
-    self.assertTrue(self.eng.sign_cruise and self.eng.enableLongControl)
+    self.pulls()
+    self.assertTrue(self.eng.sign_mode and self.eng.enableLongControl)
     self.assertEqual(self.set_mph(), 45)
 
-  def test_double_pull_ignores_signs(self):
+  def test_toggle_off_double_pull_ignores_signs(self):
+    self.mode = False
     self.sign(45, 1)
-    self.pulls(2)
-    self.assertFalse(self.eng.sign_cruise)
+    self.pulls()
     self.assertEqual(self.set_mph(), 30)
     self.sign(25, 2)
     self.assertEqual(self.set_mph(), 30)
 
   def test_no_sign_yet_holds_the_current_speed_until_the_first_sign(self):
-    self.pulls(3)
-    self.assertTrue(self.eng.sign_cruise)
+    self.pulls()
     self.assertEqual(self.set_mph(), 30)
     self.sign(25, 1)
     self.assertEqual(self.set_mph(), 25)
 
   def test_a_sign_raises_at_most_20_mph_at_once(self):
     self.sign(85, 1)
-    self.pulls(3)
+    self.pulls()
     self.assertEqual(self.set_mph(), 50)
     self.sign(85, 2)
     self.assertEqual(self.set_mph(), 70)
 
-  def test_stalk_override_holds_until_the_next_sign_even_the_same_value(self):
+  def test_a_repeat_sign_keeps_the_drivers_speed(self):
+    # drive 9c, Route 103: a 40, the driver went to 43, and the next 40 put it back to 40
     self.sign(40, 1)
-    self.pulls(3)
-    self.step(buttons=4, dt=1000)  # second detent up: +5 mph
-    self.step()
-    self.assertEqual(self.set_mph(), 45)
-    self.sign(40, 1)  # the same sign again: no reset
-    self.assertEqual(self.set_mph(), 45)
-    self.sign(40, 2)  # a new sign with the same value resets the override
+    self.pulls()
+    for _ in range(3):
+      self.stalk(16)
+    self.assertEqual(self.set_mph(), 43)
+    self.sign(40, 2)
+    self.assertEqual(self.set_mph(), 43)
+    self.sign(50, 3)  # a different sign applies
+    self.assertEqual(self.set_mph(), 50)
+
+  def test_a_repeat_sign_applies_when_the_driver_left_it(self):
+    self.sign(40, 1)
+    self.pulls()
+    self.sign(40, 2)
     self.assertEqual(self.set_mph(), 40)
 
-  def test_a_road_change_ends_the_hold(self):
-    self.sign(45, 1)
+  def test_a_road_change_forgets_the_override(self):
+    self.sign(40, 1)
+    self.pulls()
+    self.stalk(4)
+    self.assertEqual(self.set_mph(), 45)
     self.sign(0, 1)  # plannerd dropped the sign after a turn
-    self.pulls(3)
-    self.assertEqual(self.set_mph(), 30)
+    self.sign(40, 2)  # a 40 on the new road
+    self.assertEqual(self.set_mph(), 40)
 
-  def test_a_single_pull_ends_sign_cruise(self):
+  def test_a_single_pull_ends_it(self):
     self.sign(45, 1)
-    self.pulls(3)
+    self.pulls()
     self.step(buttons=2, dt=2000)
     self.step()
-    self.assertFalse(self.eng.sign_cruise or self.eng.enableLongControl)
+    self.assertFalse(self.eng.enableLongControl)
     self.sign(25, 2)
     self.assertEqual(self.eng.pedal_speed_kph, 0.0)
+
+  def test_left_turn_at_a_light_after_a_lower_sign(self):
+    # drive 9d: 64 set on a 55 road, a 35 sign, stopped at a light with the left blinker, then stalk pulls at the light.
+    # It showed 64 (the last set speed of the drive); now it shows the 5 mph turn launch and starts there.
+    self.sign(55, 1)
+    self.pulls(v=55 * 0.44704)
+    for _ in range(9):
+      self.stalk(16)
+    self.assertEqual(self.set_mph(), 64)
+    self.sign(35, 2)
+    self.assertEqual(self.set_mph(), 35)
+    self.step(brake=True, coop=True, turn=True)  # braking while openpilot slows: pause
+    self.step(brake=True, v=0.0, turn=True)
+    self.assertTrue(self.eng.coop_brake_paused)
+    self.assertEqual(self.set_mph(), 5)
+    self.pulls(v=0.0, brake=True, launch=True, turn=True)  # a double pull at the light re-arms the launch
+    self.assertTrue(self.eng.coop_brake_paused)
+    self.assertEqual(self.set_mph(), 5)
+    self.step(v=0.0, turn=True)  # lift off
+    self.assertTrue(self.eng.enableLongControl)
+    self.assertEqual(self.set_mph(), 5)
+
+  def test_a_launch_at_a_stop_uses_the_held_sign_not_the_drives_last_speed(self):
+    self.sign(55, 1)
+    self.pulls(v=55 * 0.44704)
+    self.stalk(4)  # 60
+    self.sign(35, 2)
+    self.step(buttons=1, dt=1000)  # cancel
+    self.step(v=0.0, brake=True)
+    self.pulls(1, v=0.0, brake=True, launch=True, dt=1000)
+    self.pulls(1, v=0.0, brake=True, launch=True)
+    self.assertTrue(self.eng.coop_brake_paused)
+    self.assertEqual(self.set_mph(), 35)
+
+  def turned(self):
+    """Stopped with the blinker, lifted off at 5 mph onto a road mapd says is 40."""
+    self.pulls()
+    self.step(brake=True, coop=True, turn=True)
+    self.step(brake=True, v=0.0, turn=True)
+    self.step(v=0.0, turn=True)
+    self.sign(0, 0, map_mph=40)
+    self.assertEqual(self.set_mph(), 5)
+
+  def test_after_a_turn_letting_off_the_gas_sets_the_speed(self):
+    self.turned()
+    self.step(v=33 * 0.44704, gas=True)
+    self.step(v=33 * 0.44704)
+    self.assertEqual(self.set_mph(), 33)
+    self.step(v=38 * 0.44704, gas=True)  # only once: later presses are ordinary overrides
+    self.step(v=38 * 0.44704)
+    self.assertEqual(self.set_mph(), 33)
+
+  def test_after_a_turn_the_speed_taken_is_at_most_the_map_limit(self):
+    self.turned()
+    self.step(v=52 * 0.44704, gas=True)
+    self.step(v=52 * 0.44704)
+    self.assertEqual(self.set_mph(), 40)
+
+  def test_after_a_turn_the_stalk_ends_the_gas_capture(self):
+    self.turned()
+    self.stalk(4, v=2.2)  # 5 mph -> 10 mph while rolling out of the turn
+    self.step(v=30 * 0.44704, gas=True)
+    self.step(v=30 * 0.44704)
+    self.assertEqual(self.set_mph(), 10)

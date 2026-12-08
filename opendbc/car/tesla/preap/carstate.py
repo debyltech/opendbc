@@ -178,6 +178,7 @@ def update_preap(cs, can_parsers):
     if cs.gas_faster_only and getattr(cs, 'pedal_authority_active', False):
       # faster only: while we hold the pedal, a press overrides only once it is past our command
       ret.gasPressed = ret.gasPressed and cs.pedal.interceptor_value > cs.pedal_command_di + PEDAL_DI_PRESSED
+    cs.engagement.update_gas(ret.gasPressed, ret.vEgo)
 
   cs.das_control = None
   cs.cruise_enabled_prev = ret.cruiseState.enabled
@@ -195,7 +196,7 @@ def update_preap(cs, can_parsers):
   )
   ret.enableLongControl = bool(cs.engagement.enableLongControl)
   ret.coopBrakePaused = bool(cs.engagement.coop_brake_paused)
-  ret.signCruise = bool(cs.engagement.sign_cruise and (cs.engagement.enableLongControl or cs.engagement.coop_brake_paused))
+  ret.signCruise = bool(cs.engagement.sign_mode and (cs.engagement.enableLongControl or cs.engagement.coop_brake_paused))
   ret.pedalLongActive = bool(getattr(cs, 'pedal_authority_active', False)) and nap_conf.use_pedal
   ret.pedalAuthorityRequested = bool(getattr(cs, 'pedal_authority_requested', False))
   ret.pedalAuthorityState = int(getattr(cs, 'pedal_authority_state', 0)) & 0xFF
