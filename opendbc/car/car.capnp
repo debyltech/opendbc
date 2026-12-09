@@ -431,6 +431,8 @@ struct CarControl {
     speedLimitSignId @12: UInt32;  # NAP: its sign id; a change is a newly accepted sign
     speedLimitMap @13: Float32;  # NAP: the OSM limit plus the offset (m/s), 0 = none; caps the speed taken after a turn
     signMode @14: Bool;  # NAP: the camera speed signs toggle: a double pull follows camera signs
+    speedLimitShown @15: Float32;  # NAP: the speed limit on the comma's sign (m/s, 0 = none), no offset
+    dashSpeedLimit @16: Bool;  # NAP: send it to the instrument cluster (Pre-AP, DAS_status)
 
     # not used with the dash, TODO: separate structs for dash UI and device UI
     audibleAlert @5: AudibleAlert;

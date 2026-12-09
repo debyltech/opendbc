@@ -158,6 +158,12 @@ class CarController(CarControllerBase):
       cntr = (self.frame // 10) % 16
       can_sends.append(self.tesla_can.create_body_controls_message(turn, 0, CANBUS.party, cntr))
 
+    # NAP test: the comma's speed limit to the instrument cluster, at an Autopilot ECU's 2 Hz. The gateway config says
+    # no Autopilot hardware here, so the cluster may well ignore it.
+    if CC.hudControl.dashSpeedLimit and self.frame % 50 == 0:
+      cntr = (self.frame // 50) % 16
+      can_sends.append(self.tesla_can.create_das_status(CC.hudControl.speedLimitShown, CS.speed_units, CANBUS.party, cntr))
+
     new_actuators = actuators.as_builder()
     new_actuators.steeringAngleDeg = self.apply_angle_last
 

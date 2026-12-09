@@ -1,6 +1,7 @@
 from opendbc.car.crc import CRC8J1850, mk_crc8_fun
 import struct
 from ctypes import create_string_buffer
+from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.tesla.teslacan_legacy import TeslaCANRaven
 from opendbc.car.tesla.values import CANBUS
 
@@ -118,6 +119,22 @@ class TeslaCANPreAP(TeslaCANRaven):
     data = self.packers[CANBUS.party].make_can_msg("STW_ACTN_RQ", bus, values)[1]
     values["CRC_STW_ACTN_RQ"] = self.stw_crc(data[:7])
     return self.packers[CANBUS.party].make_can_msg("STW_ACTN_RQ", bus, values)
+
+  def create_das_status(self, limit_ms, speed_units, bus, counter):
+    """DAS_status (0x399) as an Autopilot ECU sends it, carrying only the speed limit for the instrument cluster (m/s,
+    0 = none), in the cluster's units; everything else off and the over-limit chime suppressed."""
+    uom = CV.MPH_TO_MS if speed_units == "MPH" else CV.KPH_TO_MS
+    limit = min(round(limit_ms / uom / 5), 30) * 5 if limit_ms > 0 else 155  # 155 encodes 31: NONE
+    values = {
+      "DAS_fusedSpeedLimit": limit,
+      "DAS_visionOnlySpeedLimit": limit,
+      "DAS_suppressSpeedWarning": 1,
+      "DAS_statusCounter": counter,
+      "DAS_statusChecksum": 0,
+    }
+    data = self.packers[CANBUS.party].make_can_msg("DAS_status", bus, values)[1]
+    values["DAS_statusChecksum"] = self.checksum(0x399, data[:7])
+    return self.packers[CANBUS.party].make_can_msg("DAS_status", bus, values)
 
   def create_body_controls_message(self, turn, hazard, bus, counter):
     """Build DAS_bodyControls (0x3E9) to drive the turn indicator.

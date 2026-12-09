@@ -55,3 +55,17 @@ def test_body_controls_frame_addr_and_bus():
   addr, _, bus = tc.create_body_controls_message(1, 0, CANBUS.party, 3)
   assert addr == 0x3E9
   assert bus == CANBUS.party
+
+
+def test_das_status_carries_the_speed_limit_for_the_cluster():
+  tc = _tc()
+  addr, dat, bus = tc.create_das_status(30 * 0.44704, "MPH", CANBUS.party, 3)
+  assert (addr, bus) == (0x399, CANBUS.party)
+  assert dat[1] & 0x1F == 6 and dat[2] & 0x1F == 6  # fused and vision-only: 30 mph in 5s
+  assert dat[1] >> 5 & 1 == 1  # over-limit chime suppressed
+  assert dat[0] == 0 and dat[6] >> 4 == 3  # autopilot state DISABLED; counter
+  assert dat[7] == (0x99 + 0x03 + sum(dat[:7])) & 0xFF
+  _, none, _ = tc.create_das_status(0.0, "MPH", CANBUS.party, 0)
+  assert none[1] & 0x1F == 31  # NONE
+  _, kph, _ = tc.create_das_status(50 / 3.6, "KPH", CANBUS.party, 0)
+  assert kph[1] & 0x1F == 10

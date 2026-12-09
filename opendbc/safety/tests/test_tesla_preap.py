@@ -71,6 +71,7 @@ class TeslaPreAPTestBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
     [0x551, 2],  # Pedal bus 2
     [0x45,  0],  # STW_ACTN_RQ (stalk spoof)
     [0x3E9, 0],  # DAS_bodyControls (turn signal)
+    [0x399, 0],  # DAS_status (speed limit to the cluster)
   ]
 
   STANDSTILL_THRESHOLD = 0.5 / 3.6  # 0.5 kph in m/s
@@ -254,6 +255,13 @@ class TeslaPreAPTestBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
       msg = self.packer.make_can_msg_safety("DAS_bodyControls", 0,
               {"DAS_turnIndicatorRequest": turn})
       self.assertTrue(self._tx(msg), f"turn={turn} should be allowed")
+
+  def test_das_status_allowed_engaged_or_not(self):
+    # the speed limit for the instrument cluster: display only, so it goes out parked in D too
+    for allowed in (True, False):
+      self.safety.set_controls_allowed(allowed)
+      msg = self.packer.make_can_msg_safety("DAS_status", 0, {"DAS_fusedSpeedLimit": 30})
+      self.assertTrue(self._tx(msg), f"controls_allowed={allowed}")
 
   def test_body_controls_blocked_when_not_allowed(self):
     # Like other actuation, blocked when controls are not allowed.
