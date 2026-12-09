@@ -945,7 +945,6 @@ static safety_config tesla_preap_init(uint16_t param) {
     {0x551, 2, 6, .check_relay = false, .disable_static_blocking = true},  // Pedal on bus 2
     {0x45,  0, 8, .check_relay = false, .disable_static_blocking = true},  // STW_ACTN_RQ (stalk spoof)
     {0x3E9, 0, 8, .check_relay = false, .disable_static_blocking = true},  // DAS_bodyControls (turn signal)
-    {0x399, 0, 8, .check_relay = false, .disable_static_blocking = true},  // DAS_status (speed limit to the cluster)
     {0x560, 0, 8, .check_relay = false, .disable_static_blocking = true},  // donor VIN/config to panda
     {0x641, 1, 8, .check_relay = false, .disable_static_blocking = true},  // radar F190 read
   };

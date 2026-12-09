@@ -1493,8 +1493,7 @@ class TestVDASDomainBoundaries:
     measured_acceleration = 0.7
     cc = SimpleNamespace(
       actuators=SimpleNamespace(accel=0.0),
-      hudControl=SimpleNamespace(leadVisible=True, speedLimit=0.0, speedLimitSignId=0, speedLimitMap=0.0, signMode=False,
-                                 speedLimitShown=0.0, dashSpeedLimit=False),
+      hudControl=SimpleNamespace(leadVisible=True, speedLimit=0.0, speedLimitSignId=0, speedLimitMap=0.0, signMode=False),
       longActive=False,
       orientationNED=[],
     )
