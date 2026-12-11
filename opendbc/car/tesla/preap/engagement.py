@@ -33,6 +33,8 @@ COOP_EXIT_SPEED_DROP_MPH = 20
 # (drive 9c: a second 40 reset a 44 the driver chose). A sign may raise the set speed at most this far at once: a 35
 # misread as 85 must not floor it.
 SIGN_RAISE_MAX_MPH = 20
+# a double pull ignores a held sign this far below the speed: a stale or misread 30 dropped 71 mph to 32 (drive b4)
+SIGN_DROP_MAX_MPH = 20
 
 
 class PreAPEngagement:
@@ -332,7 +334,7 @@ class PreAPEngagement:
         self.pedal_speed_kph = self._capture_target_speed(v_ego, speed_units)
         # sign mode: the held sign if there is one, else the speed just captured
         if self.sign_mode and self.pedal_speed_kph > 0:
-          if self.sign_kph > 0:
+          if self.sign_kph > max(0.0, self.pedal_speed_kph - SIGN_DROP_MAX_MPH * CV.MPH_TO_KPH):
             self._apply_sign(self.pedal_speed_kph)
           carlog.info("SIGN CRUISE on: sign %.0f kph, set speed %.0f kph", self.sign_kph, self.pedal_speed_kph)
       else:

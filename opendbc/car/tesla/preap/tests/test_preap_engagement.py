@@ -559,6 +559,17 @@ class TestSignCruise(unittest.TestCase):
     self.sign(85, 2)
     self.assertEqual(self.set_mph(), 70)
 
+  def test_a_double_pull_on_the_highway_ignores_a_held_sign_far_below(self):
+    # drive b4: a misread 30 (32 with the offset) stayed held, and double pulls at 65-71 mph set 32
+    self.sign(32, 1)
+    self.pulls(v=71 * 0.44704)
+    self.assertEqual(self.set_mph(), 71)
+
+  def test_a_double_pull_still_takes_a_held_sign_less_than_20_mph_below(self):
+    self.sign(55, 1)
+    self.pulls(v=70 * 0.44704)
+    self.assertEqual(self.set_mph(), 55)
+
   def test_a_repeat_sign_keeps_the_drivers_speed(self):
     # drive 9c, Route 103: a 40, the driver went to 43, and the next 40 put it back to 40
     self.sign(40, 1)
