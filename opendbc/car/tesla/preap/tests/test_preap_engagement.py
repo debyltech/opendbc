@@ -597,6 +597,36 @@ class TestSignCruise(unittest.TestCase):
     self.sign(40, 2)  # a 40 on the new road
     self.assertEqual(self.set_mph(), 40)
 
+  def test_a_double_pull_keeps_the_drivers_speed_under_a_sign(self):
+    # drive c2, a dirt road: a 25 misread as 35 set 37, the driver went down to 20, and four double pulls set 37 again
+    v = 18 * 0.44704
+    self.pulls(v=v)
+    self.sign(37, 1)
+    self.assertEqual(self.set_mph(), 37)
+    self.stalk(32, v=v)
+    for _ in range(2):
+      self.step(buttons=1, dt=1000, v=v)  # cancel
+      self.step(v=v)
+      self.pulls(v=v, dt=700)
+      self.assertEqual(self.set_mph(), 18)
+    self.sign(37, 2)  # the same limit again
+    self.assertEqual(self.set_mph(), 18)
+    self.sign(27, 3)  # another one
+    self.assertEqual(self.set_mph(), 27)
+    self.pulls(v=v, dt=700)
+    self.assertEqual(self.set_mph(), 27)
+
+  def test_a_turn_launch_is_not_the_drivers_speed(self):
+    self.sign(35, 1)
+    self.pulls()
+    self.stalk(16)
+    self.step(brake=True, coop=True, turn=True)
+    self.step(brake=True, v=0.0, turn=True)
+    self.step(v=0.0, turn=True)
+    self.assertEqual(self.set_mph(), 5)
+    self.pulls(dt=700)
+    self.assertEqual(self.set_mph(), 35)
+
   def test_a_single_pull_ends_it(self):
     self.sign(45, 1)
     self.pulls()
