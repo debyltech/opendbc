@@ -132,6 +132,13 @@ class TeslaLegacyLateralBase(common.CarSafetyTest, common.AngleSteeringSafetyTes
           self.assertNotEqual(should_disengage, self.safety.get_controls_allowed())
           self.assertFalse(self.safety.get_steering_disengage_prev())
 
+  def test_cruise_states(self):
+    # ENABLED, STANDSTILL, OVERRIDE, PRE_FAULT and PRE_CANCEL count as engaged
+    for state in range(8):
+      self._rx(self._pcm_status_msg(False))
+      self._rx(self.packer_chassis.make_can_msg_safety("DI_state", self.chassis_bus, {"DI_cruiseState": state, "DI_speedUnits": 1}))
+      self.assertEqual(state in (2, 3, 4, 6, 7), self.safety.get_controls_allowed(), state)
+
   def test_steering_control_type(self):
     self.safety.set_controls_allowed(True)
     for steer_control_type in range(4):

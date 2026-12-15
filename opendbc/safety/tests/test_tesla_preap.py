@@ -257,6 +257,29 @@ class TeslaPreAPTestBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
       self.assertFalse(getattr(self.safety, copy).state.controls_allowed, copy)
     self.assertFalse(self.safety.safety_redundancy_fault)
 
+  def test_di_state_standstill_clears_moving(self):
+    # DI_state standstill (3) backs up ESP_B; other states leave vehicle_moving alone
+    self._rx(self._speed_msg(10))
+    self._rx(self.packer.make_can_msg_safety("DI_state", 0, {"DI_cruiseState": 2}))
+    self.assertTrue(self.safety.get_vehicle_moving())
+    self._rx(self.packer.make_can_msg_safety("DI_state", 0, {"DI_cruiseState": 3}))
+    self.assertFalse(self.safety.get_vehicle_moving())
+
+  def test_stalk_engage_blocked_with_door_open(self):
+    self._rx(self._door_msg(door_fl=1))
+    self._rx(self._pcm_status_msg(True))
+    self.assertFalse(self.safety.get_controls_allowed())
+    self._rx(self._door_msg())
+    self._rx(self._pcm_status_msg(True))
+    self.assertTrue(self.safety.get_controls_allowed())
+
+  def test_steering_disengage_held(self):
+    # an EPAS rejection held over several frames keeps controls off
+    self._rx(self._pcm_status_msg(True))
+    for _ in range(3):
+      self._rx(self._angle_meas_msg(0, eac_status=0, eac_error_code=9))
+      self.assertFalse(self.safety.get_controls_allowed())
+
   def test_door_disengage(self):
     self._rx(self._pcm_status_msg(True))
     self.assertTrue(self.safety.get_controls_allowed())
@@ -891,6 +914,25 @@ class TestTeslaPreAPPedalCalibration(common.SafetyTestBase):
     for i in range(20):
       self.assertTrue(self._tx(self._gas(2, 1, 0)), i)
     self.assertFalse(self.safety.safety_redundancy_fault)
+
+  def test_fd_frame_blocked(self):
+    self._prime()
+    msg = self._gas(2, 1, 0)
+    msg[0].fd = 1
+    self.assertFalse(self._tx(msg))
+
+  def test_enable1_sna_raw_blocked(self):
+    for raw, raw2 in ((0xFFFF, 0), (0, 0xFFFF)):
+      self._prime()
+      self.assertFalse(self._tx(self._gas(2, 1, raw, raw2=raw2)), (raw, raw2))
+
+  def test_enable1_needs_fresh_brake_message(self):
+    self._rx(self.packer.make_can_msg_safety("DI_torque2", 0, {"DI_gear": 3, "DI_brakePedal": 1}))
+    self._rx(self._esp(0))
+    self.assertFalse(self._tx(self._gas(2, 1, 0)))
+
+  def test_enable0_bad_checksum_blocked(self):
+    self.assertFalse(self._tx(self._gas(2, 0, 0, checksum=0)))
 
   def test_reserved_bits_blocked(self):
     self._prime()

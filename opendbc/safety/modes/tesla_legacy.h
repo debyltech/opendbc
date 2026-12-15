@@ -155,7 +155,8 @@ static bool tesla_legacy_fwd_hook(int bus_num, int addr) {
     // Matches Lukas's original tesla_raven_fwd_hook (unconditional block).
     const bool eac_monitor = (addr == 0x27d) && !external && !hw1;
     // DAS_control: OP TXs on HW1 (0x2b9) or the external panda (0x2bf). Block unless stock AEB is active.
-    const bool das_control = (((addr == 0x2b9) && hw1) || ((addr == 0x2bf) && external)) && !safety.tesla_stock_aeb;
+    const int das_control_addr = external ? 0x2bf : 0x2b9;
+    const bool das_control = (external || hw1) && (addr == das_control_addr) && !safety.tesla_stock_aeb;
     block = das_steering || eac_monitor || das_control;
   }
   return block;

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import random
 import unittest
 
 from opendbc.car.structs import CarParams
@@ -20,6 +21,63 @@ SECURITY = bytes([0x02, 0x27, 0x11, 0x00, 0x00, 0x00, 0x00, 0x00])
 ROUTINE = bytes([0x04, 0x31, 0x01, 0x0A, 0x03, 0x00, 0x00, 0x00])
 
 CAR_CONFIG = bytes.fromhex("0281555300000000")
+
+
+def _crc8_1d_table():
+  table = []
+  for i in range(256):
+    crc = i
+    for _ in range(8):
+      crc = ((crc << 1) ^ 0x1D) & 0xFF if crc & 0x80 else (crc << 1) & 0xFF
+    table.append(crc)
+  return table
+
+
+CRC8_1D = _crc8_1d_table()
+
+
+# Word-level ports of merge-v0.11.2's GTW emulation (before the dual-copy rewrite), the reference for the byte-level C
+def _words(dat):
+  return int.from_bytes(dat[:4], "little"), int.from_bytes(dat[4:8], "little")
+
+
+def _bytes(lo, hi, length=8):
+  return (lo.to_bytes(4, "little") + hi.to_bytes(4, "little"))[:length]
+
+
+def old_steering_angle(dat):
+  lo, hi = _words(dat)
+  if ((lo >> 16) & 0xFF3F) == 0xFF3F:
+    lo = (lo & 0x00C0FFFF) | (0x0020 << 16)
+    hi = (hi & 0x00FFFFF0) | 0x00000004
+    crc = 0xFF
+    for v in _bytes(lo, hi, 7):
+      crc = CRC8_1D[crc ^ v]
+    hi |= (crc ^ 0xFF) << 24
+  return _bytes(lo, hi)
+
+
+def old_esp_control(dat):
+  counter = ((_words(dat)[1] & 0xF0) >> 4) & 0x0F
+  syn_lo = 0x000C0000 | (counter << 28)
+  cksm = (0x38 + 0x0C + (counter << 4)) & 0xFF
+  return _bytes(syn_lo, cksm, 5)
+
+
+def old_wheel_speeds(dat):
+  lo, hi = _words(dat)
+  ws_counter = hi & 0x0F
+  raw_speed = (0xFFF0000 & lo) >> 16
+  if raw_speed == 0xFFF:
+    speed = 0x1FFF
+  else:
+    mph_x100 = raw_speed * 5 - 2500
+    kph_x100 = int(mph_x100 * 1609 / 1000)  # C truncates toward zero
+    speed = 0 if kph_x100 < 0 else (kph_x100 // 4) & 0x1FFF
+  ws_lo = (speed | (speed << 13) | (speed << 26)) & 0xFFFFFFFF
+  ws_hi = ((speed >> 6) | (speed << 7) | (ws_counter << 20)) & 0x00FFFFFF
+  cksm = (0x76 + sum(ws_lo.to_bytes(4, "little")) + sum(ws_hi.to_bytes(3, "little"))) & 0xFF
+  return _bytes(ws_lo, ws_hi | (cksm << 24))
 
 
 class TeslaPreAPRadarBase(common.SafetyTestBase):
@@ -91,6 +149,27 @@ class TestTeslaPreAPRadarDonor(TeslaPreAPRadarBase):
     self.assertEqual((addr, bus), (0x2B9, 1))
     self.assertEqual(dat, b"\x11SA1E42F")
 
+  def test_vin_feed_first_record_and_other_records(self):
+    # record 0x10 carries VIN chars 0-2 in bytes 5-7; records outside 0x10-0x12 pass through unchanged
+    self._donor(AWD_VIN)
+    for rec, expected in ((0x10, b"\x10\0\0\0\x005YJ"), (0x0F, b"\x0f1234567"), (0x13, b"\x131234567")):
+      self.safety.safety_rx_hook(libsafety_py.make_CANPacket(0x405, 0, bytes([rec]) + b"1234567"))
+      self.assertEqual(self._sent(), [(0x2B9, 1, expected)], hex(rec))
+
+  def test_zero_vin_is_no_donor(self):
+    # a zeroed VIN, like 0.6.6's spaces, means "use this car": chassis 2WD and VIN records stay
+    self._donor("\x00" * 17)
+    self.assertEqual(self._car_config(bytes.fromhex("0290555300001700")), bytes.fromhex("4295555300001710"))
+    self.safety.safety_rx_hook(libsafety_py.make_CANPacket(0x405, 0, b"\x111234567"))
+    self.assertEqual(self._sent(), [(0x2B9, 1, b"\x111234567")])
+
+  def test_vin_record_past_two_ignored(self):
+    self._donor("", fragments=[0, 1])
+    self.assertFalse(self.safety.safety_tx_hook(libsafety_py.make_CANPacket(0x560, 0, b"\x03AAAAAAA")))
+    self.assertIsNone(self._car_config())
+    self._donor("", fragments=[2])
+    self.assertEqual(self._car_config(), bytes.fromhex("4285555300000010"))
+
   def test_car_config_needs_radar_emulation(self):
     self.safety.set_safety_hooks(CarParams.SafetyModel.teslaPreap, 0)
     self._donor("")
@@ -108,6 +187,26 @@ class TestTeslaPreAPRadarEmulation(TeslaPreAPRadarBase):
     for addr in range(0x800):
       self.safety.safety_rx_hook(libsafety_py.make_CANPacket(addr, 0, bytes(8)))
       self.assertEqual([a for a, _, _ in self._sent()], self.OUTPUTS.get(addr, []), hex(addr))
+
+
+  def test_synthetic_frames_match_old_word_code(self):
+    # SNA angle (and near misses), SNA / zero / negative / max speeds, counters, and random frames
+    frames = [bytes(8), bytes([0, 0, 0x3F, 0xFF, 0, 0, 0, 0]), bytes([1, 2, 0xFF, 0xFF, 0x5A, 6, 7, 8]),
+              bytes([0, 0, 0x3F, 0xFE, 0, 0, 0, 0]), bytes([0, 0, 0x3E, 0xFF, 0, 0, 0, 0]),
+              bytes([0, 0, 0xFF, 0x0F, 0xF3, 0, 0, 0]), bytes([0, 0, 0xFE, 0x0F, 0x0F, 0, 0, 0]),
+              bytes([0, 0, 0xF4, 0x01, 0x07, 0, 0, 0]), bytes([0, 0, 0x01, 0x00, 0xA0, 0, 0, 0])]
+    rng = random.Random(0)
+    frames += [rng.randbytes(8) for _ in range(200)]
+    self._donor("")
+    for dat in frames:
+      for addr, out_addr, old in ((0x0E, 0x199, old_steering_angle), (0x115, 0x1A9, old_esp_control),
+                                  (0x118, 0x169, old_wheel_speeds)):
+        self.safety.safety_rx_hook(libsafety_py.make_CANPacket(addr, 0, dat))
+        self.assertEqual(self._sent()[-1], (out_addr, 1, old(dat)), (hex(addr), dat.hex()))
+
+  def test_crc_table_matches_old_table(self):
+    # spot checks against merge-v0.11.2's preap_crc_lookup
+    self.assertEqual([CRC8_1D[i] for i in (0x01, 0x10, 0x40, 0x80, 0xFF)], [0x1D, 0xCD, 0x13, 0x26, 0xC4])
 
 
 class TestTeslaPreAPRadarF190(TeslaPreAPRadarBase):
