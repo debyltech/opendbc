@@ -7,7 +7,7 @@
 #define GET_BYTES_48(msg) ((uint32_t)(msg)->data[4] | ((uint32_t)(msg)->data[5] << 8) | ((uint32_t)(msg)->data[6] << 16) | ((uint32_t)(msg)->data[7] << 24))
 #define WORD_TO_BYTE_ARRAY(dst8, src32) 0[dst8] = ((src32) & 0xFFU); 1[dst8] = (((src32) >> 8U) & 0xFFU); 2[dst8] = (((src32) >> 16U) & 0xFFU); 3[dst8] = (((src32) >> 24U) & 0xFFU)
 
-// Forward declarations (these are defined in can_common.h, included after safety.h)
+// Forward declarations (these are defined in can_common.h, included after h)
 #if defined(STM32H7) || defined(STM32F4)
 void can_send(CANPacket_t *to_push, uint8_t bus_number, bool skip_tx_hook);
 void can_set_checksum(CANPacket_t *packet);
@@ -33,8 +33,8 @@ static bool tesla_legacy_stock_lkas_prev = false;
 // Handles manual forwarding modification since safety hooks don't allow modification
 static void tesla_legacy_handle_forwarding(const CANPacket_t *to_fwd) {
   // Simple forwarding 2 -> 0 (AP1/AP2 only)
-  int bus_num = GET_BUS(to_fwd);
-  int addr = GET_ADDR(to_fwd);
+  int bus_num = to_fwd->bus;
+  int addr = to_fwd->addr;
 
   if (bus_num == 2) {
     bool forward = true;
@@ -66,14 +66,14 @@ static void tesla_legacy_rx_hook(const CANPacket_t *msg) {
   if (!tesla_external_panda && (msg->bus == 0U) && (msg->addr == 0x370U)) {
     // Store it 1/10 deg to match steering request
     const int angle_meas_new = (((msg->data[4] & 0x3FU) << 8) | msg->data[5]) - 8192U;
-    update_sample(&angle_meas, angle_meas_new);
+    update_sample(&safety.angle_meas, angle_meas_new);
 
     const int hands_on_level = msg->data[4] >> 6;  // handsOnLevel
     const int eac_status = msg->data[6] >> 5;      // eacStatus
     const int eac_error_code = msg->data[2] >> 4;  // eacErrorCode
 
     // Disengage on normal user override, or if high angle rate fault from user overriding extremely quickly
-    steering_disengage = (hands_on_level >= 3) || ((eac_status == 0) && (eac_error_code == 9));
+    safety.steering_disengage = (hands_on_level >= 3) || ((eac_status == 0) && (eac_error_code == 9));
   }
 
   // Vehicle speed (ESP_B: ESP_vehicleSpeed)
@@ -85,12 +85,12 @@ static void tesla_legacy_rx_hook(const CANPacket_t *msg) {
 
   // Gas pressed
   if ((tesla_external_panda || tesla_hw1) && (msg->bus == 0U) && (msg->addr == di_torque1_msg)) {
-    gas_pressed = msg->data[6] != 0U;
+    safety.gas_pressed = msg->data[6] != 0U;
   }
 
   if (((tesla_external_panda) && (msg->bus == 0U) && (msg->addr == 0x1f8U)) ||
      ((!tesla_external_panda) && (msg->bus == chassis_bus) && (msg->addr == 0x20aU))) {
-    brake_pressed = (((msg->data[0] & 0x0CU) >> 2) != 1U);
+    safety.brake_pressed = (((msg->data[0] & 0x0CU) >> 2) != 1U);
   }
 
   // Cruise
@@ -103,7 +103,7 @@ static void tesla_legacy_rx_hook(const CANPacket_t *msg) {
                             (cruise_state == 4) ||  // OVERRIDE
                             (cruise_state == 6) ||  // PRE_FAULT
                             (cruise_state == 7);    // PRE_CANCEL
-      vehicle_moving = cruise_state != 3; // STANDSTILL
+      safety.vehicle_moving = cruise_state != 3; // STANDSTILL
       pcm_cruise_check(cruise_engaged);
    }
 
@@ -120,7 +120,7 @@ static void tesla_legacy_rx_hook(const CANPacket_t *msg) {
       bool tesla_legacy_stock_lkas_now = steering_control_type == 2;  // "LANE_KEEP_ASSIST"
 
       // Only consider rising edges while controls are not allowed
-      if (tesla_legacy_stock_lkas_now && !tesla_legacy_stock_lkas_prev && !controls_allowed) {
+      if (tesla_legacy_stock_lkas_now && !tesla_legacy_stock_lkas_prev && !safety.controls_allowed) {
         tesla_legacy_stock_lkas = true;
       }
       if (!tesla_legacy_stock_lkas_now) {
