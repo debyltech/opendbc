@@ -170,6 +170,11 @@ class TestTeslaPreAPRadarDonor(TeslaPreAPRadarBase):
     self._donor("", fragments=[2])
     self.assertEqual(self._car_config(), bytes.fromhex("4285555300000010"))
 
+  def test_radar_with_pedal(self):
+    self.safety.set_safety_hooks(CarParams.SafetyModel.teslaPreap, PREAP_FLAG_RADAR_EMULATION | 1)
+    self._donor("")
+    self.assertEqual(self._car_config(), bytes.fromhex("4285555300000010"))
+
   def test_car_config_needs_radar_emulation(self):
     self.safety.set_safety_hooks(CarParams.SafetyModel.teslaPreap, 0)
     self._donor("")
@@ -187,7 +192,6 @@ class TestTeslaPreAPRadarEmulation(TeslaPreAPRadarBase):
     for addr in range(0x800):
       self.safety.safety_rx_hook(libsafety_py.make_CANPacket(addr, 0, bytes(8)))
       self.assertEqual([a for a, _, _ in self._sent()], self.OUTPUTS.get(addr, []), hex(addr))
-
 
   def test_synthetic_frames_match_old_word_code(self):
     # SNA angle (and near misses), SNA / zero / negative / max speeds, counters, and random frames

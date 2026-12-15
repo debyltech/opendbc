@@ -215,7 +215,7 @@ static void preap_radar_wheel_speeds(const CANPacket_t *msg, unsigned char out[]
   const uint32_t lo = speed | (speed << 13) | (speed << 26);
   const uint32_t hi = (speed >> 6) | (speed << 7) | ((uint32_t)(msg->data[4] & 0x0FU) << 20);
   uint8_t checksum = 0x76U;
-  for (int i = 0; i < 7; i++) {
+  for (int i = 0; i < 8; i++) {  // hi's top byte is zero: the checksum covers bytes 0-6
     const uint32_t word = (i < 4) ? lo : hi;
     out[i] = (uint8_t)(word >> (8U * ((uint32_t)i % 4U)));
     checksum += out[i];
@@ -572,17 +572,14 @@ static safety_config tesla_preap_init(uint16_t param) {
   // Pedal calibration is its own restricted config: param 64 (pedal on bus 2) or 96 (bus 0). Calibration with any
   // other flag fails closed.
   const bool calibration_requested = GET_FLAG(param, PREAP_FLAG_PEDAL_CALIBRATION);
-  safety_setup.preap_pedal_calibration = (param == PREAP_FLAG_PEDAL_CALIBRATION) ||
-                                         (param == (PREAP_FLAG_PEDAL_CALIBRATION | PREAP_FLAG_PEDAL_BUS_ZERO));
+  const bool calibration_bus0 = param == (PREAP_FLAG_PEDAL_CALIBRATION | PREAP_FLAG_PEDAL_BUS_ZERO);
+  safety_setup.preap_pedal_calibration = (param == PREAP_FLAG_PEDAL_CALIBRATION) || calibration_bus0;
   safety_setup.preap_enable_pedal = GET_FLAG(param, PREAP_FLAG_ENABLE_PEDAL) && !calibration_requested;
   safety_setup.preap_radar_emulation = GET_FLAG(param, PREAP_FLAG_RADAR_EMULATION) && !calibration_requested;
   safety_setup.preap_coop_flexible = GET_FLAG(param, PREAP_FLAG_COOP_FLEXIBLE);
   safety_setup.preap_gas_faster_only = GET_FLAG(param, PREAP_FLAG_GAS_FASTER_ONLY) && safety_setup.preap_enable_pedal;
 
   safety.preap_gear = PREAP_GEAR_DRIVE;  // no false disengage before the first DI_torque2
-  for (int i = 0; i < PREAP_RADAR_VIN_LEN; i++) {
-    safety.preap_radar_vin[i] = (uint8_t)' ';
-  }
 
   safety_config ret = BUILD_SAFETY_CFG(preap_rx_checks, PREAP_TX_MSGS);
   if (safety_setup.preap_enable_pedal) {
@@ -592,7 +589,7 @@ static safety_config tesla_preap_init(uint16_t param) {
     ret = (safety_config){NULL, 0, NULL, 0, false};  // mixed calibration flags: nothing
   }
   if (safety_setup.preap_pedal_calibration) {
-    if (GET_FLAG(param, PREAP_FLAG_PEDAL_BUS_ZERO)) {
+    if (calibration_bus0) {
       ret = BUILD_SAFETY_CFG(preap_rx_checks, PREAP_TX_MSGS_CAL_BUS0);
     } else {
       ret = BUILD_SAFETY_CFG(preap_rx_checks, PREAP_TX_MSGS_CAL_BUS2);

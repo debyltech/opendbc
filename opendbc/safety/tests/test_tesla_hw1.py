@@ -132,7 +132,7 @@ class TestTeslaHW1Safety(common.CarSafetyTest, common.AngleSteeringSafetyTest, c
     # Legacy models don't have checksums for most messages
     # Test basic message reception
     for msg_type in ("angle", "long", "speed"):
-      for i in range(5):
+      for _ in range(5):
         if msg_type == "angle":
           msg = self._angle_cmd_msg(0, True, bus=2)
         elif msg_type == "long":

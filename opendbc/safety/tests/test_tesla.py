@@ -405,7 +405,6 @@ class TestTeslaIgnition(common.CanIgnitionSafetyTest):
                                            {"VCFRONT_LVPowerStateCounter": counter, "VCFRONT_vehiclePowerState": value})
 
 
-
 class TestTeslaLegacyIgnition(common.CanIgnitionSafetyTest):
   """Pre-AP / legacy Model S: GTW_status (0x348) car-on bit, on the chassis bus (0, or 1 on HW3)."""
   DBC = "tesla_preap"

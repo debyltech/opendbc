@@ -280,6 +280,26 @@ class TeslaPreAPTestBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
       self._rx(self._angle_meas_msg(0, eac_status=0, eac_error_code=9))
       self.assertFalse(self.safety.get_controls_allowed())
 
+  def test_each_door_disengages_only_when_open(self):
+    # GTW_carState: FL, FR, RL, RR, the front trunk and the bits 46-47 opening; only state 1 (open) disengages
+    for bit in (12, 14, 22, 29, 50, 46):
+      for value in range(4):
+        dat = bytearray(8)
+        dat[bit // 8] |= value << (bit % 8)
+        self.safety.set_controls_allowed(True)
+        self._rx(libsafety_py.make_CANPacket(0x318, 0, bytes(dat)))
+        self.assertEqual(value != 1, self.safety.get_controls_allowed(), (bit, value))
+
+  def test_stalk_cancel_echo_window_boundary(self):
+    self.safety.set_timer(1000)
+    self._rx(self._pcm_status_msg(True))
+    self.safety.set_timer(601000)
+    self._rx(self._pcm_status_msg(False))
+    self.assertTrue(self.safety.get_controls_allowed())
+    self.safety.set_timer(601001)
+    self._rx(self._pcm_status_msg(False))
+    self.assertFalse(self.safety.get_controls_allowed())
+
   def test_door_disengage(self):
     self._rx(self._pcm_status_msg(True))
     self.assertTrue(self.safety.get_controls_allowed())
@@ -477,6 +497,13 @@ class TestTeslaPreAPCoopFlexible(TestTeslaPreAPSteeringOnly):
     for level in (2, 3, 0):
       self._rx(self._angle_meas_msg(0, hands_on_level=level))
       self.assertTrue(self.safety.get_controls_allowed(), f"hands_on_level={level}")
+
+  def test_flexible_with_pedal(self):
+    self.safety.set_safety_hooks(CarParams.SafetyModel.teslaPreap, PREAP_FLAG_COOP_FLEXIBLE | PREAP_FLAG_ENABLE_PEDAL)
+    self.safety.init_tests()
+    self._rx(self._pcm_status_msg(True))
+    self._rx(self._angle_meas_msg(0, hands_on_level=3))
+    self.assertTrue(self.safety.get_controls_allowed())
 
   def test_stalk_rearm_after_steering_disengage(self):
     # EPAS rejects still disengage in flexible mode, and a stalk pull re-arms
@@ -718,6 +745,15 @@ class TestTeslaPreAPWithPedal(TeslaPreAPTestBase, unittest.TestCase):
     self.assertFalse(self._tx(attack_msg),
                      "ENABLE=0 with high GAS_COMMAND must be blocked (defense-in-depth)")
 
+  def test_pedal_enable_0_zero_point_boundary(self):
+    for raw, allowed in ((500, True), (501, False)):
+      self.assertEqual(allowed, self._tx(self._pedal_msg_raw(raw)), raw)
+
+  def _pedal_msg_raw(self, raw):
+    dat = bytearray(6)
+    dat[0], dat[1] = raw >> 8, raw & 0xFF
+    return libsafety_py.make_CANPacket(0x551, 0, bytes(dat))
+
 
 class TestTeslaPreAPGasFasterOnly(TestTeslaPreAPWithPedal):
   """Gas override "faster only": during a press, ENABLE=1 needs GAS_COMMAND >= the driver's pedal."""
@@ -933,6 +969,18 @@ class TestTeslaPreAPPedalCalibration(common.SafetyTestBase):
 
   def test_enable0_bad_checksum_blocked(self):
     self.assertFalse(self._tx(self._gas(2, 0, 0, checksum=0)))
+
+  def test_enable0_zero_point_boundary(self):
+    self.assertTrue(self._tx(self._gas(2, 0, 500)))
+    self._init(PREAP_FLAG_PEDAL_CALIBRATION)
+    self.assertFalse(self._tx(self._gas(2, 0, 501, raw2=0)))
+
+  def test_calibration_configs(self):
+    for param, bus in ((PREAP_FLAG_PEDAL_CALIBRATION, 2), (PREAP_FLAG_PEDAL_CALIBRATION | PREAP_FLAG_PEDAL_BUS_ZERO, 0)):
+      self._init(param)
+      cfg = self.safety.safety_a.setup.current_safety_config
+      self.assertEqual([(cfg.tx_msgs[i].addr, cfg.tx_msgs[i].bus) for i in range(cfg.tx_msgs_len)], [(0x551, bus)])
+      self.assertEqual(8, cfg.rx_checks_len)
 
   def test_reserved_bits_blocked(self):
     self._prime()

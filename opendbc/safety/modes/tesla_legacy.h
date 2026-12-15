@@ -16,7 +16,7 @@ static void tesla_legacy_handle_forwarding(const CANPacket_t *msg) {
     pkt.bus = 0U;
     pkt.addr = msg->addr;
     pkt.data_len_code = msg->data_len_code;
-    for (int i = 0; i < 8; i++) {
+    for (uint32_t i = 0U; i < GET_LEN(msg); i++) {
       pkt.data[i] = msg->data[i];
     }
     can_set_checksum(&pkt);
@@ -118,8 +118,10 @@ static bool tesla_legacy_tx_hook(const CANPacket_t *msg) {
     // No AEB events may be sent by openpilot, and no long/cancel messages while the stock AEB system is active
     violation = ((msg->data[2] & 0x03U) != 0U) || safety.tesla_stock_aeb;
 
-    const int raw_accel_max = (int)((GET_BYTES_LE(msg, 5, 2) >> 4) & 0x1FFU);
-    const int raw_accel_min = (int)((GET_BYTES_LE(msg, 4, 2) >> 3) & 0x1FFU);
+    const uint32_t raw_accel_max_bits = (GET_BYTES_LE(msg, 5, 2) >> 4) & 0x1FFU;
+    const uint32_t raw_accel_min_bits = (GET_BYTES_LE(msg, 4, 2) >> 3) & 0x1FFU;
+    const int raw_accel_max = (int)raw_accel_max_bits;
+    const int raw_accel_min = (int)raw_accel_min_bits;
 
     // Prevent both acceleration from being negative, as this could cause the car to reverse after coming to standstill
     if ((raw_accel_max < TESLA_LONG_LIMITS.inactive_accel) && (raw_accel_min < TESLA_LONG_LIMITS.inactive_accel)) {

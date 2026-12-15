@@ -6,6 +6,7 @@ from opendbc.car.lateral import get_max_angle_delta_vm, get_max_angle_vm
 from opendbc.car.tesla.values import CarControllerParams, TeslaSafetyFlags
 from opendbc.car.structs import CarParams
 from opendbc.car.vehicle_model import VehicleModel
+from opendbc.safety import DLC_TO_LEN
 from opendbc.safety.tests.libsafety import libsafety_py
 import opendbc.safety.tests.common as common
 from opendbc.safety.tests.common import CANPackerSafety, away_round, round_speed
@@ -98,14 +99,14 @@ class TeslaLegacyLateralBase(common.CarSafetyTest, common.AngleSteeringSafetyTes
 
   def test_rx_hook(self):
     # Test angle command reception
-    for i in range(5):
+    for _ in range(5):
       msg = self._angle_cmd_msg(0, True, bus=2)
       self.safety.set_controls_allowed(True)
       self.assertTrue(self._rx(msg))
       self.assertTrue(self.safety.get_controls_allowed())
 
     # Test speed message reception
-    for i in range(5):
+    for _ in range(5):
       msg = self._speed_msg(0)
       self.safety.set_controls_allowed(True)
       self.assertTrue(self._rx(msg))
@@ -291,7 +292,7 @@ class TeslaLegacyLongitudinalBase(common.CarSafetyTest, common.LongitudinalAccel
 
   def test_rx_hook(self):
     # Test longitudinal command reception
-    for i in range(5):
+    for _ in range(5):
       msg = self._long_control_msg(0, bus=2)
       self.safety.set_controls_allowed(True)
       self.assertTrue(self._rx(msg))
@@ -391,6 +392,57 @@ class TestTeslaHW3ExternalPandaSafety(TeslaLegacyLongitudinalBase):
     self.safety.set_safety_hooks(CarParams.SafetyModel.teslaLegacy,
                                  int(TeslaSafetyFlags.FLAG_HW3 | TeslaSafetyFlags.FLAG_EXTERNAL_PANDA))
     self.safety.init_tests()
+
+
+class TestTeslaLegacyConfigs(common.SafetyTestBase):
+  SAFETY_MODEL = CarParams.SafetyModel.teslaLegacy
+  SAFETY_PARAM = 0
+
+  EXT, HW1, HW2, HW3 = (int(f) for f in (TeslaSafetyFlags.FLAG_EXTERNAL_PANDA, TeslaSafetyFlags.FLAG_HW1,
+                                          TeslaSafetyFlags.FLAG_HW2, TeslaSafetyFlags.FLAG_HW3))
+  INTERNAL_TX = [(MSG_DAS_steeringControl, 0), (MSG_APS_eacMonitor, 0)]
+  # param -> (external panda, HW1, TX msgs): the external panda needs HW2 or HW3, HW3 wins over HW1, the rest is HW2
+  CONFIGS = {
+    0: (False, False, INTERNAL_TX),
+    EXT: (False, False, INTERNAL_TX),
+    HW1: (False, True, [(MSG_DAS_steeringControl, 0), (0x2b9, 0)]),
+    HW1 | EXT: (False, True, [(MSG_DAS_steeringControl, 0), (0x2b9, 0)]),
+    HW1 | HW2: (False, True, [(MSG_DAS_steeringControl, 0), (0x2b9, 0)]),
+    HW2: (False, False, INTERNAL_TX),
+    HW3: (False, False, INTERNAL_TX),
+    HW1 | HW3: (False, False, INTERNAL_TX),
+    HW2 | EXT: (True, False, [(MSG_DAS_Control_HW23, 0)]),
+    HW3 | EXT: (True, False, [(MSG_DAS_Control_HW23, 0)]),
+  }
+
+  def _init(self, param):
+    self.safety.set_safety_hooks(self.SAFETY_MODEL, param)
+    self.safety.init_tests()
+
+  def _sent(self):
+    msgs = [self.safety.get_sent_msg(i)[0] for i in range(self.safety.get_sent_msgs_cnt())]
+    self.safety.clear_sent_msgs()
+    return [(m.addr, m.bus, bytes(m.data[0:DLC_TO_LEN[m.data_len_code]])) for m in msgs]
+
+  def test_configs(self):
+    for param, (external, hw1, tx_msgs) in self.CONFIGS.items():
+      self._init(param)
+      setup = self.safety.safety_a.setup
+      cfg = setup.current_safety_config
+      self.assertEqual((external, hw1), (setup.tesla_legacy_external_panda, setup.tesla_legacy_hw1), param)
+      self.assertEqual(tx_msgs, [(cfg.tx_msgs[i].addr, cfg.tx_msgs[i].bus) for i in range(cfg.tx_msgs_len)], param)
+
+  def test_party_bus_forwarding(self):
+    # every party bus frame goes to the chassis bus, except APS_eacMonitor, which the internal HW2/HW3 panda sends
+    for param, (external, hw1, _) in self.CONFIGS.items():
+      self._init(param)
+      for addr in (MSG_APS_eacMonitor, MSG_DAS_steeringControl, 0x123):
+        for dat in (bytes(range(1, 9)), b"\x0a\x0b\x0c"):
+          self.safety.safety_rx_hook(libsafety_py.make_CANPacket(addr, 2, dat))
+          eac_monitor = addr == MSG_APS_eacMonitor and not external and not hw1
+          self.assertEqual([] if eac_monitor else [(addr, 0, dat)], self._sent(), (param, hex(addr)))
+          self.safety.safety_rx_hook(libsafety_py.make_CANPacket(addr, 1, dat))
+          self.assertEqual([], self._sent(), (param, hex(addr)))
 
 
 if __name__ == "__main__":
