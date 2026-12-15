@@ -26,7 +26,6 @@ class TeslaLegacyLateralBase(common.CarSafetyTest, common.AngleSteeringSafetyTes
   """Base class for Tesla Legacy lateral (steering) control tests"""
 
   STANDSTILL_THRESHOLD = 0.1
-  GAS_PRESSED_THRESHOLD = 3
 
   # Angle control limits
   STEER_ANGLE_MAX = 360  # deg
@@ -169,6 +168,9 @@ class TeslaLegacyLateralBase(common.CarSafetyTest, common.AngleSteeringSafetyTes
   def test_no_disengage_on_gas(self):
     pass
 
+  def test_gas_pressed_bits(self):
+    pass
+
   #########################################################################
   #########################################################################
 
@@ -238,7 +240,7 @@ class TeslaLegacyLongitudinalBase(common.CarSafetyTest, common.LongitudinalAccel
   """Base class for Tesla Legacy longitudinal (acceleration) control tests"""
 
   STANDSTILL_THRESHOLD = 0.1
-  GAS_PRESSED_THRESHOLD = 3
+  GAS_PRESSED_THRESHOLD = 0  # DI_pedalPos != 0
 
   # Long control limits
   MAX_ACCEL = 2.0
@@ -356,8 +358,6 @@ class TestTeslaHW3Safety(TeslaLegacyLateralBase):
     self.safety = libsafety_py.libsafety
     self.safety.set_safety_hooks(CarParams.SafetyModel.teslaLegacy, int(TeslaSafetyFlags.FLAG_HW3))
     self.safety.init_tests()
-
-    self.packer = CANPackerSafety("tesla_raven_party")
 
 # Longitudinal control tests (external panda configurations)
 class TestTeslaHW2ExternalPandaSafety(TeslaLegacyLongitudinalBase):

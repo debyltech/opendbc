@@ -30,7 +30,7 @@ class TestTeslaHW1Safety(common.CarSafetyTest, common.AngleSteeringSafetyTest, c
   TX_MSGS = [[MSG_DAS_steeringControl, 0], [MSG_DAS_Control_HW1, 0]]
 
   STANDSTILL_THRESHOLD = 0.1
-  GAS_PRESSED_THRESHOLD = 3
+  GAS_PRESSED_THRESHOLD = 0  # DI_pedalPos != 0
   LONGITUDINAL = True
 
   # Angle control limits

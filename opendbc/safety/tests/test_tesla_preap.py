@@ -23,30 +23,6 @@ STALK_FWD_CANCEL = 1
 STALK_RWD_ENGAGE = 2
 
 
-def _fix_epas_checksum(msg):
-  """Compute Tesla byte-sum checksum for EPAS_sysStatus (checksum at byte 7)."""
-  addr, data, bus = msg
-  data = bytearray(data)
-  chk = (addr & 0xFF) + ((addr >> 8) & 0xFF)
-  for i in range(len(data)):
-    if i != 7:
-      chk += data[i]
-  data[7] = chk & 0xFF
-  return addr, bytes(data), bus
-
-
-def _fix_das_checksum(msg):
-  """Compute Tesla byte-sum checksum for DAS_steeringControl (checksum at byte 3)."""
-  addr, data, bus = msg
-  data = bytearray(data)
-  chk = (addr & 0xFF) + ((addr >> 8) & 0xFF)
-  for i in range(len(data)):
-    if i != 3:
-      chk += data[i]
-  data[3] = chk & 0xFF
-  return addr, bytes(data), bus
-
-
 def _get_preap_vm():
   """Get VehicleModel matching PREAP_STEERING_PARAMS in tesla_preap.h."""
   from opendbc.car.tesla.interface import CarInterface
@@ -105,8 +81,7 @@ class TeslaPreAPTestBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
     if increment_timer:
       self.safety.set_timer(self.cnt_angle_cmd * int(1e6 / self.LATERAL_FREQUENCY))
       self.__class__.cnt_angle_cmd += 1
-    return self.packer.make_can_msg_safety("DAS_steeringControl", bus, values,
-                                           fix_checksum=_fix_das_checksum)
+    return self.packer.make_can_msg_safety("DAS_steeringControl", bus, values)
 
   def _angle_meas_msg(self, angle, hands_on_level=0, eac_status=1, eac_error_code=0):
     values = {
@@ -117,8 +92,7 @@ class TeslaPreAPTestBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
       "EPAS_sysStatusCounter": self.cnt_epas % 16,
     }
     self.__class__.cnt_epas += 1
-    return self.packer.make_can_msg_safety("EPAS_sysStatus", 0, values,
-                                           fix_checksum=_fix_epas_checksum)
+    return self.packer.make_can_msg_safety("EPAS_sysStatus", 0, values)
 
   def _user_brake_msg(self, brake):
     values = {"driverBrakeStatus": 2 if brake else 1}
@@ -273,6 +247,15 @@ class TeslaPreAPTestBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
     self.assertFalse(self.safety.get_controls_allowed())
     self._rx(self._gear_msg(4))
     self.assertFalse(self.safety.get_controls_allowed())
+
+  def test_leaving_drive_exits_controls_in_both_copies(self):
+    # the gear edge is state: kept per copy, copy A must see the same Drive -> Neutral edge as copy B
+    self._rx(self._pcm_status_msg(True))
+    self._rx(self._gear_msg(4))
+    self._rx(self._gear_msg(3))
+    for copy in ("safety_a", "safety_b"):
+      self.assertFalse(getattr(self.safety, copy).state.controls_allowed, copy)
+    self.assertFalse(self.safety.safety_redundancy_fault)
 
   def test_door_disengage(self):
     self._rx(self._pcm_status_msg(True))
@@ -520,6 +503,13 @@ class TestTeslaPreAPWithPedal(TeslaPreAPTestBase, unittest.TestCase):
     raw = self.PEDAL_RAW_CLEAR_PRESS if gas else 400
     return self._pedal_msg(raw)
 
+  def test_gas_pressed_bits(self):
+    # INTERCEPTOR_GAS has an offset, so the common test's reading of it as a magnitude doesn't fit: the panda
+    # compares the raw value, at every bit, around the threshold and at the max
+    for raw in sorted({0, 649, 650, 651, 652, 0xFFFF} | {1 << b for b in range(16)}):
+      self._rx(libsafety_py.make_CANPacket(0x552, 0, bytes([raw >> 8, raw & 0xFF, 0, 0, 0, 0])))
+      self.assertEqual(raw > self.PEDAL_RAW_NOISE_THRESHOLD, self.safety.get_gas_pressed_prev(), raw)
+
   def test_pedal_allowed_with_flag(self):
     self._rx(self._pcm_status_msg(True))
     self.assertTrue(self.safety.get_controls_allowed())
@@ -732,14 +722,15 @@ class TestTeslaPreAPGasFasterOnly(TestTeslaPreAPWithPedal):
     self.assertFalse(self._tx(self._gas_cmd(900)))
 
 
-class TestTeslaPreAPPedalCalibration(unittest.TestCase):
+class TestTeslaPreAPPedalCalibration(common.SafetyTestBase):
   TX_MSGS = [[0x551, 0], [0x551, 2]]
+  SAFETY_MODEL = CarParams.SafetyModel.teslaPreap
+  SAFETY_PARAM = PREAP_FLAG_PEDAL_CALIBRATION
 
   def setUp(self):
+    super().setUp()
     self.packer = CANPackerSafety("tesla_preap")
-    self.safety = libsafety_py.libsafety
     self.idx = 0
-    self._init(PREAP_FLAG_PEDAL_CALIBRATION)
 
   def _init(self, flags):
     self.safety.set_safety_hooks(CarParams.SafetyModel.teslaPreap, flags)
@@ -855,7 +846,7 @@ class TestTeslaPreAPPedalCalibration(unittest.TestCase):
     self._prime()
     steer = self.packer.make_can_msg_safety("DAS_steeringControl", 0, {
       "DAS_steeringAngleRequest": 0, "DAS_steeringControlType": 1,
-    }, fix_checksum=_fix_das_checksum)
+    })
     self.assertFalse(self._tx(steer))
     self.assertFalse(self._tx(self.packer.make_can_msg_safety("STW_ACTN_RQ", 0, {"SpdCtrlLvr_Stat": STALK_RWD_ENGAGE})))
     self.assertFalse(self._tx(libsafety_py.make_CANPacket(0x641, 1, bytes(8))))
@@ -875,7 +866,7 @@ class TestTeslaPreAPPedalCalibration(unittest.TestCase):
         self.assertFalse(self._tx(self._gas(2, 0, 0)))
         steer = self.packer.make_can_msg_safety("DAS_steeringControl", 0, {
           "DAS_steeringAngleRequest": 0, "DAS_steeringControlType": 1,
-        }, fix_checksum=_fix_das_checksum)
+        })
         self.assertFalse(self._tx(steer))
 
   def test_stale_window(self):
@@ -894,6 +885,13 @@ class TestTeslaPreAPPedalCalibration(unittest.TestCase):
     self.assertFalse(self._tx(self._gas(2, 1, 0, idx=0)))
     self.assertTrue(self._tx(self._gas(2, 1, 0, idx=1)))
 
+  def test_counter_follows_in_both_copies(self):
+    # the last TX counter is state: each copy must accept the same next counter, so a long run stays allowed
+    self._prime()
+    for i in range(20):
+      self.assertTrue(self._tx(self._gas(2, 1, 0)), i)
+    self.assertFalse(self.safety.safety_redundancy_fault)
+
   def test_reserved_bits_blocked(self):
     self._prime()
     self.assertFalse(self._tx(self._gas(2, 1, 0, reserved=0x10)))
@@ -903,7 +901,7 @@ class TestTeslaPreAPPedalCalibration(unittest.TestCase):
     self._rx(self.packer.make_can_msg_safety("EPAS_sysStatus", 0, {
       "EPAS_internalSAS": 0, "EPAS_handsOnLevel": 0, "EPAS_eacStatus": 1,
       "EPAS_eacErrorCode": 0, "EPAS_sysStatusCounter": 0,
-    }, fix_checksum=_fix_epas_checksum))
+    }))
     self._rx(self.packer.make_can_msg_safety("DI_torque1", 0, {"DI_pedalPos": 0}))
     self._rx(self.packer.make_can_msg_safety("DI_state", 0, {"DI_state": 1}))
     self._rx(self.packer.make_can_msg_safety("GTW_carState", 0, {"DOOR_STATE_FL": 0}))

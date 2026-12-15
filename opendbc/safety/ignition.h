@@ -24,6 +24,7 @@ static uint8_t prev_counter_rivian = IGNITION_NO_COUNTER;
 static uint8_t prev_counter_tesla = IGNITION_NO_COUNTER;
 static uint8_t prev_counter_vw_meb = IGNITION_NO_COUNTER;
 static uint8_t prev_counter_psa[3] = {IGNITION_NO_COUNTER, IGNITION_NO_COUNTER, IGNITION_NO_COUNTER};
+static uint8_t prev_counter_tesla_legacy[2] = {IGNITION_NO_COUNTER, IGNITION_NO_COUNTER};
 
 void ignition_can_reset(void) {
   ignition_can = false;
@@ -34,6 +35,8 @@ void ignition_can_reset(void) {
   for (int i = 0; i < 3; i++) {
     prev_counter_psa[i] = IGNITION_NO_COUNTER;
   }
+  prev_counter_tesla_legacy[0] = IGNITION_NO_COUNTER;
+  prev_counter_tesla_legacy[1] = IGNITION_NO_COUNTER;
 }
 
 void ignition_can_hook(const CANPacket_t *msg) {
@@ -71,17 +74,16 @@ void ignition_can_hook(const CANPacket_t *msg) {
     prev_counter_tesla = counter;
   }
 
-  // Tesla Model S legacy / pre-AP exception (NAP, from NotAutopilot/panda): these cars have no
-  // ignition line, so GTW_status car-on (bit 0) is the ignition. Counter-gated like the Model 3/Y one.
+  // Tesla Model S legacy / pre-AP exception (NAP): no ignition line, GTW_status drive rail request (bit 0) is the
+  // ignition, on the chassis bus (bus 1 on HW3)
   if (msg_matches(msg, 0x348U, 0U, 8U) || msg_matches(msg, 0x348U, 1U, 8U)) {
-    int counter = msg->data[6] & 0xFU;
+    uint8_t counter = msg->data[6] & 0xFU;
 
-    static int prev_counter_tesla_legacy = -1;
-    if ((counter == ((prev_counter_tesla_legacy + 1) % 16)) && (prev_counter_tesla_legacy != -1)) {
-      ignition_can = (msg->data[0] & 0x1U) != 0U;
+    if ((prev_counter_tesla_legacy[msg->bus] != IGNITION_NO_COUNTER) && (counter == ((prev_counter_tesla_legacy[msg->bus] + 1U) % 16U))) {
+      ignition_can = GET_BIT(msg, 0U);
       ignition_can_cnt = 0U;
     }
-    prev_counter_tesla_legacy = counter;
+    prev_counter_tesla_legacy[msg->bus] = counter;
   }
 
   // Mazda exception

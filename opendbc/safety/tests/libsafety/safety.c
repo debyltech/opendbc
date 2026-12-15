@@ -22,6 +22,36 @@ uint32_t microsecond_timer_get(void) {
 #include "opendbc/safety/safety.h"
 #include "opendbc/safety/ignition.h"
 
+// NAP: the frames a safety mode sends itself (pre-AP radar emulation, legacy forwarding), recorded for the tests
+#define SENT_MSGS_MAX 8
+CANPacket_t sent_msgs[SENT_MSGS_MAX];
+int sent_msgs_cnt = 0;
+
+void can_set_checksum(CANPacket_t *packet) {
+  (void)packet;
+}
+
+// the safety modes send on the packet's own bus and skip the tx hook; anything else isn't recorded, so a test sees it
+void can_send(CANPacket_t *to_push, uint8_t bus_number, bool skip_tx_hook) {
+  if ((sent_msgs_cnt < SENT_MSGS_MAX) && (bus_number == to_push->bus) && skip_tx_hook) {
+    sent_msgs[sent_msgs_cnt] = *to_push;
+  }
+  sent_msgs_cnt++;
+}
+
+// a pointer: cffi's packed CANPacket_t isn't padded to 4 bytes like C's, so it can't index the array itself
+CANPacket_t *get_sent_msg(int i) {
+  return &sent_msgs[i];
+}
+
+int get_sent_msgs_cnt(void) {
+  return sent_msgs_cnt;
+}
+
+void clear_sent_msgs(void) {
+  sent_msgs_cnt = 0;
+}
+
 bool safety_config_valid() {
   if (safety_setup.current_safety_config.rx_checks_len <= 0) {
     printf("missing RX checks\n");
@@ -239,4 +269,5 @@ void init_tests(void){
   SAFETY_SET(tesla_autopark, false);
 
   ignition_can_reset();
+  clear_sent_msgs();
 }

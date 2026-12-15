@@ -235,7 +235,7 @@ typedef bool (*fwd_hook)(int bus_num, int addr);      // returns true if the mes
 typedef struct {
   safety_hook_init init;
   rx_hook rx;
-  rx_hook rx_all;  // called for ALL received messages, before whitelist check (for CAN forwarding)
+  rx_hook rx_all;  // NAP: every received message, whitelisted or not, from copy A only, for frames the mode sends itself
   tx_hook tx;
   fwd_hook fwd;
   get_checksum_t get_checksum;
@@ -250,6 +250,9 @@ bool get_longitudinal_allowed(void);
 
 // provided by the platform (firmware timer driver, or the test harness)
 uint32_t microsecond_timer_get(void);
+// NAP: frames the pre-AP radar emulation and the legacy forwarding send themselves (firmware can driver, or the test harness)
+void can_send(CANPacket_t *to_push, uint8_t bus_number, bool skip_tx_hook);
+void can_set_checksum(CANPacket_t *packet);
 
 void safety_tick(void);
 void safety_heartbeat(bool engaged);
@@ -345,6 +348,29 @@ typedef struct {
   bool volkswagen_resume_button_prev;
   bool volkswagen_brake_pedal_switch;
   bool volkswagen_brake_pressure_detected;
+
+  // NAP tesla_preap (tesla_legacy uses the tesla_stock_* fields above)
+  int preap_pedal_gas_raw;           // last pedal interceptor reading
+  uint8_t preap_gear;                // DI_gear, starts at Drive
+  bool preap_doors_open;
+  bool preap_di_brake_pressed;       // DI_torque2
+  bool preap_brake_message_pressed;  // BrakeMessage
+  bool preap_esp_standstill;
+  bool preap_di_torque2_seen;        // the pedal calibration window needs fresh gear, brake and speed
+  bool preap_brake_message_seen;
+  bool preap_esp_seen;
+  uint32_t preap_di_torque2_ts;
+  uint32_t preap_brake_message_ts;
+  uint32_t preap_esp_ts;
+  uint32_t preap_stalk_engage_ts;    // last stalk engage, for the cancel echo filter
+  bool preap_pedal_tx_counter_seen;  // pedal calibration: last GAS_COMMAND counter sent
+  uint8_t preap_pedal_tx_counter;
+  // radar emulation config from the host (0x560)
+  uint8_t preap_radar_vin[17];
+  uint8_t preap_radar_vin_complete;  // a bit per VIN record received
+  bool preap_radar_should_send;
+  uint8_t preap_radar_position;
+  uint8_t preap_radar_epas_type;
 } SafetyState;
 
 typedef struct {
@@ -393,6 +419,15 @@ typedef struct {
 
   bool volkswagen_longitudinal;
   bool volkswagen_meb_alt_crc;
+
+  // NAP
+  bool preap_enable_pedal;
+  bool preap_radar_emulation;
+  bool preap_pedal_calibration;
+  bool preap_coop_flexible;
+  bool preap_gas_faster_only;
+  bool tesla_legacy_external_panda;
+  bool tesla_legacy_hw1;
 } SafetySetup;
 
 typedef struct {

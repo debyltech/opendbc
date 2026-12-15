@@ -189,12 +189,6 @@ static bool rx_msg_safety_check(const CANPacket_t *msg,
 }
 
 static bool rx_hook_copy(const CANPacket_t *msg) {
-  // rx_all hook: called for every message, before whitelist check.
-  // Used for CAN forwarding that needs to see all bus traffic.
-  if (safety_setup.current_hooks->rx_all != NULL) {
-    safety_setup.current_hooks->rx_all(msg);
-  }
-
   bool valid = rx_msg_safety_check(msg, &safety_setup.current_safety_config, safety_setup.current_hooks);
   bool whitelisted = get_addr_check_index(msg, safety_setup.current_safety_config.rx_checks, safety_setup.current_safety_config.rx_checks_len) != -1;
   if (valid && whitelisted) {
@@ -415,6 +409,10 @@ bool safety_rx_hook(const CANPacket_t *msg) {
   current_copy = &safety_a;
   bool valid = rx_hook_copy(msg);
   (void)safety_redundancy_check(valid == valid_b);
+  // NAP: frames a mode sends itself go out once, so from copy A only; the hook only reads the state
+  if (safety_setup.current_hooks->rx_all != NULL) {
+    safety_setup.current_hooks->rx_all(msg);
+  }
   return valid;
 }
 
