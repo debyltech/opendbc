@@ -222,8 +222,6 @@ class RadarInterface(RadarInterfaceBase):
       self.rcp = None
     print(f"[NAP] RadarInterface: radarUnavailable={CP.radarUnavailable}, radar_off_can={self.radar_off_can}, rcp={'active' if self.rcp else 'None'}")
 
-    self.updated_messages = set()
-    self.track_id = 0
     self.bosch_tracks = BoschTrackLifecycle()
     self.table_freeze = BoschTableFreezeWatch() if BoschTableFreezeWatch is not None else None
     # Offset is applied after any upside-down sign flip so it stays a
@@ -236,21 +234,8 @@ class RadarInterface(RadarInterfaceBase):
         self.radar_direction = -1
     self.ignore_hw_fail = _resolve_ignore_hw_fail()
 
-  def update(self, can_msgs):
-
-    if self.radar_off_can or (self.rcp is None):
-      return super().update(None)
-
-    values = self.rcp.update(can_msgs)
-    self.updated_messages.update(values)
-
-    if self.trigger_msg not in self.updated_messages:
-      return None
-
+  def _update(self, rcp, updated_messages):
     ret = structs.RadarData()
-
-    if self.rcp is None:
-      return ret
 
     # Re-read every cycle: compiled params_pyx may not know the new key,
     # and the on-disk param is the source of truth when that throws.
@@ -258,19 +243,19 @@ class RadarInterface(RadarInterfaceBase):
     self.ignore_hw_fail = ignore_hw_fail
 
     # Errors
-    if not self.rcp.can_valid:
+    if not rcp.can_valid:
       ret.errors.canError = True
 
     ret.errors.radarFault = False
     ret.errors.radarUnavailableTemporary = False
     if self.continental_radar:
-      radar_status = self.rcp.vl['RadarStatus']
+      radar_status = rcp.vl['RadarStatus']
       if radar_status['shortTermUnavailable']:
         ret.errors.radarUnavailableTemporary = True
       if radar_status['sensorBlocked'] or radar_status['vehDynamicsError']:
         ret.errors.radarFault = True
     elif self.bosch_radar:
-      radar_status = self.rcp.vl['TeslaRadarSguInfo']
+      radar_status = rcp.vl['TeslaRadarSguInfo']
       # SGUFail is a summary lamp: calibration, VIN reject, dirty-behind-
       # nosecone, and worse. Tinkla ignored it on Pre-AP. IRITable's unit
       # raised it for the adjustment triad while tracks were still live.
@@ -288,14 +273,14 @@ class RadarInterface(RadarInterfaceBase):
 
     # Radar tracks
     for i in range(self.num_points):
-      msg_a = self.rcp.vl[f'RadarPoint{i}_A']
-      msg_b = self.rcp.vl[f'RadarPoint{i}_B']
+      msg_a = rcp.vl[f'RadarPoint{i}_A']
+      msg_b = rcp.vl[f'RadarPoint{i}_B']
 
       if self.bosch_radar:
         point_a_address = BOSCH_POINT_BASE_ADDRESS + i * BOSCH_POINT_ADDRESS_STRIDE
         slot_addresses = {point_a_address, point_a_address + 1}
         observation = None
-        if slot_addresses <= self.updated_messages:
+        if slot_addresses <= updated_messages:
           observation = self._parse_bosch_track(msg_a, msg_b)
         self.bosch_tracks.update(i, observation)
         continue
@@ -324,13 +309,12 @@ class RadarInterface(RadarInterfaceBase):
     ret.points = self.bosch_tracks.points if self.bosch_radar else list(self.pts.values())
     if self.bosch_radar and self.table_freeze is not None:
       frozen = self.table_freeze.update(ret.points)
-      if frozen and bool(self.rcp.vl['TeslaRadarSguInfo']['RADC_SGUFail']):
+      if frozen and bool(rcp.vl['TeslaRadarSguInfo']['RADC_SGUFail']):
         if ignore_hw_fail:
           # Stay engageable; never publish the frozen ghost table as leads.
           ret.points = []
         else:
           ret.errors.radarFault = True
-    self.updated_messages.clear()
     return ret
 
   def _parse_bosch_track(self, msg_a, msg_b):
