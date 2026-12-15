@@ -175,7 +175,7 @@ class PreAPEngagement:
                       v_ego, speed_units, use_pedal, pedal_long_allowed,
                       long_control_allowed, real_brake_pressed, di_cruise_state="OFF",
                       coop_brake=False, a_ego=0.0, coop_launch=False, turn_signal=False, steering_angle=0.0):
-    """coop_brake: the toggle is on, Experimental is on and openpilot was slowing; read on the press frame.
+    """coop_brake: the toggle is on and openpilot was slowing in the last 1.5 s; read on the press frame.
     coop_launch: the same toggle, with a stalk engage while braking at a standstill.
     turn_signal: exactly one blinker is on."""
     button_events = []
